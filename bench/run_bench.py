@@ -309,6 +309,8 @@ def check_spec(g: Gates, m: dict, cpu: dict | None, plugin: dict | None):
     for f in m["factory"]:
         g.spec(f"factory.{f['patch']}.audible", not f["silent"] and f["peak_dbfs"] > t["factory_min_peak_dbfs"],
                f"peak {fmt(f['peak_dbfs'])} dBFS")
+        g.spec(f"factory.{f['patch']}.headroom", f["peak_dbfs"] <= t["factory_max_peak_dbfs"],
+               f"peak {fmt(f['peak_dbfs'])} dBFS (limit {t['factory_max_peak_dbfs']})")
         g.spec(f"factory.{f['patch']}.dc", f["dc_dbfs"] <= t["dc_max_db"], f"DC {fmt(f['dc_dbfs'])} dBFS")
     for lat in m["latency"]:
         g.spec(f"latency.{lat['route']}", lat["measured"] == lat["reported"],

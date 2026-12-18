@@ -14,6 +14,7 @@
     "vcf_slope_tol_db": 1.0,
     "dc_max_db": -60,
     "factory_min_peak_dbfs": -40,
+    "factory_max_peak_dbfs": -1.0,
     "cpu_min_rtf": 10,
     "cpu_p99_block_pct": 25
   },
@@ -58,22 +59,6 @@
     "alias.tws.7019.d100": {
       "recorded": "2026-11-20",
       "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
-    },
-    "factory.patch_first_voice.audible": {
-      "recorded": "2026-11-20",
-      "note": "Factory patch sets DUAL GATES to AC mode with GAIN = 0, which is a fixed -66 dB in DualGates::tick (kdB = -66*(1-g)); the envelope on LOG can only open the remaining 50 dB, so the patch peaks around -62 to -66 dBFS."
-    },
-    "factory.patch_random_dance.audible": {
-      "recorded": "2026-11-20",
-      "note": "Factory patch sets DUAL GATES to AC mode with GAIN = 0, which is a fixed -66 dB in DualGates::tick (kdB = -66*(1-g)); the envelope on LOG can only open the remaining 50 dB, so the patch peaks around -62 to -66 dBFS."
-    },
-    "factory.patch_sequenced_line.audible": {
-      "recorded": "2026-11-20",
-      "note": "Factory patch sets DUAL GATES to AC mode with GAIN = 0, which is a fixed -66 dB in DualGates::tick (kdB = -66*(1-g)); the envelope on LOG can only open the remaining 50 dB, so the patch peaks around -62 to -66 dBFS."
-    },
-    "factory.patch_serge_bongos.audible": {
-      "recorded": "2026-11-20",
-      "note": "Exact digital silence: the second FILTER's only audio input is its own BAND output, so with zero initial state nothing ever excites it (the envelope only sweeps VC FREQ)."
     },
     "latency.lat_io_balout": {
       "recorded": "2026-11-20",

@@ -169,10 +169,11 @@ static void factoryPatch (System& s, int index)
             C (s.vco, VCO::jSawB,     s.vcfH, VCF1973::jIn);
             C (s.vcfH, VCF1973::jLow, s.gates, DualGates::jIn0);
             C (s.env, EnvGen::jOut,   s.gates, DualGates::jLog0);
+            C (s.env, EnvGen::jOut,   s.gates, DualGates::jLin0); // closes the gate fully between notes
             C (s.env, EnvGen::jOut,   s.vcfH, VCF1973::jVCFreq);
             C (s.gates, DualGates::jOut0, s.io, IOStrip::jMainL);
             set (s.gates, DualGates::cMode0, 1.0f);
-            set (s.gates, DualGates::cGain0, 0.0f);
+            set (s.gates, DualGates::cGain0, 0.92f);
             set (s.vcfH, VCF1973::cFreq, 0.42f);
             set (s.vcfH, VCF1973::cQ, 0.35f);
             set (s.vcfH, VCF1973::cVCProc, 0.78f);
@@ -184,6 +185,7 @@ static void factoryPatch (System& s, int index)
             C (s.env, EnvGen::jOut, s.gates, DualGates::jLin0);
             C (s.env, EnvGen::jOut, s.vcfP, VCF1973::jVCFreq);
             C (s.vcfP, VCF1973::jBand, s.vcfP, VCF1973::jIn);
+            C (s.clock, MetroClock::jOut, s.vcfP, VCF1973::jIn);
             C (s.vcfP, VCF1973::jLow, s.gates, DualGates::jIn0);
             C (s.gates, DualGates::jOut0, s.io, IOStrip::jMainL);
             set (s.clock, MetroClock::cTempo, 0.62f);
@@ -192,7 +194,7 @@ static void factoryPatch (System& s, int index)
             set (s.vcfP, VCF1973::cFreq, 0.35f);
             set (s.vcfP, VCF1973::cGain, 0.4f);
             set (s.vcfP, VCF1973::cVCProc, 0.62f);
-            set (s.gates, DualGates::cMode0, 0.0f); set (s.gates, DualGates::cGain0, 1.0f);
+            set (s.gates, DualGates::cMode0, 0.0f); set (s.gates, DualGates::cGain0, 0.13f);
             break;
         case 3:
             C (s.vcoP, VCO::jSHSrc, s.ssgH, SSG::jStIn);
@@ -202,12 +204,13 @@ static void factoryPatch (System& s, int index)
             C (s.tws, TWS::jB0, s.gates, DualGates::jIn0);
             C (s.clock, MetroClock::jOut, s.env, EnvGen::jStart);
             C (s.env, EnvGen::jOut, s.gates, DualGates::jLog0);
+            C (s.env, EnvGen::jOut, s.gates, DualGates::jLin0);
             C (s.gates, DualGates::jOut0, s.io, IOStrip::jMainL);
             set (s.clock, MetroClock::cTempo, 0.7f);
             set (s.ssgH, SSG::cStRate, 0.95f);
             set (s.tws, TWS::cAtt0, 0.55f);
             set (s.env, EnvGen::cRise, 0.05f); set (s.env, EnvGen::cFall, 0.42f);
-            set (s.gates, DualGates::cMode0, 1.0f); set (s.gates, DualGates::cGain0, 0.0f);
+            set (s.gates, DualGates::cMode0, 1.0f); set (s.gates, DualGates::cGain0, 0.90f);
             set (s.vco, VCO::cFreq, 0.45f);
             break;
         case 4:
@@ -218,13 +221,14 @@ static void factoryPatch (System& s, int index)
             C (s.seq4a, Seq4::jB, s.vcfH, VCF1973::jVCFreq);
             C (s.vcfH, VCF1973::jLow, s.gates, DualGates::jIn0);
             C (s.env, EnvGen::jOut, s.gates, DualGates::jLog0);
+            C (s.env, EnvGen::jOut, s.gates, DualGates::jLin0);
             C (s.gates, DualGates::jOut0, s.io, IOStrip::jMainL);
             set (s.clock, MetroClock::cTempo, 0.68f);
             set (s.vco, VCO::cFreq, 0.3f);
             set (s.vcfH, VCF1973::cFreq, 0.4f); set (s.vcfH, VCF1973::cQ, 0.5f);
             set (s.vcfH, VCF1973::cVCProc, 0.7f);
             set (s.env, EnvGen::cRise, 0.03f); set (s.env, EnvGen::cFall, 0.4f);
-            set (s.gates, DualGates::cMode0, 1.0f); set (s.gates, DualGates::cGain0, 0.0f);
+            set (s.gates, DualGates::cMode0, 1.0f); set (s.gates, DualGates::cGain0, 0.85f);
             for (int st = 0; st < 4; ++st) set (s.seq4a, st, 0.25f + 0.11f * st);
             break;
     }
