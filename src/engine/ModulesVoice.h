@@ -260,6 +260,50 @@ public:
     }
 };
 
+// ------------------------------------------- 2x oversampling (half-band) ----
+// Polyphase IIR half-band: H(z) = 1/2 [A0(z^2) + z^-1 A1(z^2)], A0/A1 cascades of
+// first-order allpasses (c + z^-1) / (1 + c z^-1) run at the base rate. Elliptic
+// design (Valenzuela & Constantinides; as in Laurent de Soras' HIIR), 5 coefficients,
+// transition band 0.08 of the 2x rate: stopband -79 dB from 0.29 of the 2x rate
+// (27.8 kHz at 48 kHz base), flat to within 0.01 dB below 22 kHz. Up + down together
+// delay low frequencies by 2.7 samples at the base rate (impulse peak at 3).
+struct HalfbandAP
+{
+    static constexpr int kN0 = 3, kN1 = 2;
+    static constexpr float c0[kN0] = { 0.06269763102f, 0.4376070105f, 0.8796161375f };
+    static constexpr float c1[kN1] = { 0.2259915874f, 0.6575439455f };
+    static constexpr int kLatency = 3; // whole base-rate samples, as reported to the host
+    template <int N> struct Chain
+    {
+        const float* c = nullptr; float x1[N] {}, y1[N] {};
+        float tick (float v)
+        {
+            for (int k = 0; k < N; ++k)
+            {
+                float o = c[k] * (v - y1[k]) + x1[k];
+                x1[k] = v; y1[k] = flushDenorm (o); v = y1[k];
+            }
+            return v;
+        }
+        void reset() { for (int k = 0; k < N; ++k) x1[k] = y1[k] = 0.0f; }
+    };
+};
+struct Up2
+{
+    HalfbandAP::Chain<HalfbandAP::kN0> a0 { HalfbandAP::c0 };
+    HalfbandAP::Chain<HalfbandAP::kN1> a1 { HalfbandAP::c1 };
+    void tick (float x, float& even, float& odd) { even = a0.tick (x); odd = a1.tick (x); }
+    void reset() { a0.reset(); a1.reset(); }
+};
+struct Down2
+{
+    HalfbandAP::Chain<HalfbandAP::kN0> a0 { HalfbandAP::c0 };
+    HalfbandAP::Chain<HalfbandAP::kN1> a1 { HalfbandAP::c1 };
+    float d = 0.0f; // odd branch, one base-rate sample of delay
+    float tick (float even, float odd) { float y = 0.5f * (a0.tick (even) + d); d = a1.tick (odd); return y; }
+    void reset() { a0.reset(); a1.reset(); d = 0.0f; }
+};
+
 // ---------------------------------------------------- Triple Waveshaper ----
 // Three cascadable full-wave-rectifying folder sections (p. 13). Triangle in
 // → sine-like at 2F; saw in → ~sine at 1F. VC1 drives fold depth, VC2 asymmetry.
@@ -283,7 +327,27 @@ public:
         addCtl ("IN", 0.75f); addCtl ("IN", 0.75f); addCtl ("IN", 0.75f);
     }
     int sectionOf (int j) const override { return j / 5; }
-    void prepare (double s) override { Module::prepare (s); for (auto& d : dc) d.prepare (sr); }
+    void prepare (double s) override
+    {
+        Module::prepare (s);
+        for (auto& d : dc) d.prepare (sr);
+        for (auto& o : os) o.reset();
+    }
+    // The folder's harmonics reach far above Nyquist (bench: alias/harmonic power +8 dB
+    // at 7 kHz, drive 0.75, at the base rate), so a patched section runs the folder at
+    // 2x: its three inputs are upsampled, folded twice per sample and the result
+    // decimated. An unpatched section has constant inputs and stays at the base rate.
+    int internalLatency (int i, int o) const override
+    {
+        return sectionOf (i) == sectionOf (o) ? HalfbandAP::kLatency : 0;
+    }
+    static float fold (float t, float vc1, float vc2, float att)
+    {
+        float d = att * (1.0f + std::clamp (vc1 / kCV, 0.0f, 1.5f) * 1.6f); // VC1: drive/fold
+        float a = std::clamp (vc2 / kCV, -1.0f, 1.5f) * 0.8f * att;         // VC2: asymmetry
+        float r = std::fabs (t + a) * d * 2.0f;
+        return 0.5f - 0.5f * std::cos (3.14159265f * std::min (r, 6.0f));   // cosine folder
+    }
     void tick() override
     {
         for (int s = 0; s < 3; ++s)
@@ -291,15 +355,26 @@ public:
             const int jb = s * 5;
             float att = ctls[(size_t) s].v;
             float t = in (jb) / kAudio;                       // normalize ±1
-            float d = att * (1.0f + std::clamp (in (jb+1) / kCV, 0.0f, 1.5f) * 1.6f); // VC1: drive/fold
-            float a = std::clamp (in (jb+2) / kCV, -1.0f, 1.5f) * 0.8f * att;         // VC2: asymmetry
-            float r = std::fabs (t + a) * d * 2.0f;
-            float y01 = 0.5f - 0.5f * std::cos (3.14159265f * std::min (r, 6.0f));    // cosine folder
+            float v1 = in (jb+1), v2 = in (jb+2);
+            float y01;
+            if (connected (jb) || connected (jb+1) || connected (jb+2))
+            {
+                auto& o = os[(size_t) s];
+                float te, to, v1e = v1, v1o = v1, v2e = v2, v2o = v2;
+                o.upIn.tick (t, te, to);
+                if (connected (jb+1)) o.upV1.tick (v1, v1e, v1o);
+                if (connected (jb+2)) o.upV2.tick (v2, v2e, v2o);
+                y01 = o.down.tick (fold (te, v1e, v2e, att), fold (to, v1o, v2o, att));
+            }
+            else y01 = fold (t, v1, v2, att);
             jacks[jb+3].value = y01 * kCV;                    // white 0..5
             jacks[jb+4].value = dc[(size_t) s].tick ((y01 - 0.5f) * 2.0f) * kAudio;   // black, AC-coupled
         }
     }
+    struct OS { Up2 upIn, upV1, upV2; Down2 down;
+                void reset() { upIn.reset(); upV1.reset(); upV2.reset(); down.reset(); } };
     DCBlock dc[3];
+    OS os[3];
 };
 
 // ------------------------------------------------- 1973 VCF + Balanced out ---

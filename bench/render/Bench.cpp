@@ -512,16 +512,20 @@ static void renderAll()
                                              r.patch (s.io, IOStrip::jAudioL, s.gates, DualGates::jIn0); r.patch (s.gates, DualGates::jOut0, s.cvproP, CVPro::jA1);
                                              r.patch (s.cvproP, CVPro::jAOut, s.io, IOStrip::jMainL); } },
             { "lat_io_balout", [] (Rig& r) { auto& s = r.s(); r.patch (s.io, IOStrip::jAudioL, s.vcfH, VCF1973::jBalIn); } },
-            // waveshaper sections cascade inside one tick: forward (0 smp) and backward (1 smp)
-            { "lat_io_tws_cascade", [] (Rig& r) { auto& s = r.s();
+            // Waveshaper sections cascade inside one tick: forward and backward. VEL (a constant
+            // 2.5 V) on VC 2 biases each folder off its centre so a small impulse passes linearly.
+            { "lat_io_tws_cascade", [] (Rig& r) { auto& s = r.s(); s.io->velV = 2.5f;
+                                             r.patch (s.io, IOStrip::jVel, s.tws, TWS::jVC2_0); r.patch (s.io, IOStrip::jVel, s.tws, TWS::jVC2_1);
                                              r.patch (s.io, IOStrip::jAudioL, s.tws, TWS::jIn0); r.patch (s.tws, TWS::jB0, s.tws, TWS::jIn1);
                                              r.patch (s.tws, TWS::jB1, s.io, IOStrip::jMainL); } },
-            { "lat_io_tws_backward", [] (Rig& r) { auto& s = r.s();
+            { "lat_io_tws_backward", [] (Rig& r) { auto& s = r.s(); s.io->velV = 2.5f;
+                                             r.patch (s.io, IOStrip::jVel, s.tws, TWS::jVC2_0); r.patch (s.io, IOStrip::jVel, s.tws, TWS::jVC2_1);
                                              r.patch (s.io, IOStrip::jAudioL, s.tws, TWS::jIn1); r.patch (s.tws, TWS::jB1, s.tws, TWS::jIn0);
                                              r.patch (s.tws, TWS::jB0, s.io, IOStrip::jMainL); } },
             // CV-PRO B section feeds A section of the same module, then a module earlier in tick order
             { "lat_io_gates_cvpro_tws", [] (Rig& r) { auto& s = r.s(); s.gates->ctls[DualGates::cMode0].v = 0.0f; s.gates->ctls[DualGates::cGain0].v = 1.0f;
-                                             s.cvproP->ctls[CVPro::cA1].v = 1.0f;
+                                             s.cvproP->ctls[CVPro::cA1].v = 1.0f; s.io->velV = 2.5f;
+                                             r.patch (s.io, IOStrip::jVel, s.tws, TWS::jVC2_0);
                                              r.patch (s.io, IOStrip::jAudioL, s.gates, DualGates::jIn0); r.patch (s.gates, DualGates::jOut0, s.cvproP, CVPro::jA1);
                                              r.patch (s.cvproP, CVPro::jAOut, s.tws, TWS::jIn0); r.patch (s.tws, TWS::jB0, s.io, IOStrip::jMainL); } },
         };
