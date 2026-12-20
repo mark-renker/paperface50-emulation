@@ -111,6 +111,14 @@ struct Rig
     float masterR() const { return sys->io->outR + (sys->vcfH->balTap + sys->vcfP->balTap) / kAudio * 0.5f; }
 };
 
+// The bench is compiled against the working tree and against older reference trees;
+// these pick up newer engine APIs when they exist and fall back otherwise.
+template <typename E> static auto runInputPhase (E& e, int) -> decltype (e.inputPhase, void())
+{ for (auto* m : e.inputPhase) m->tickInputs(); }
+template <typename E> static void runInputPhase (E&, long) {}
+template <typename S> static auto reportedLatency (S& s, int) -> decltype (s.audioLatency()) { return s.audioLatency(); }
+template <typename S> static int reportedLatency (S&, long) { return 0; }
+
 static Manifest gMan;
 static bool gQuick = false;
 
@@ -499,15 +507,30 @@ static void renderAll()
                                              r.patch (s.io, IOStrip::jAudioL, s.gates, DualGates::jIn0); r.patch (s.gates, DualGates::jOut0, s.cvproP, CVPro::jA1);
                                              r.patch (s.cvproP, CVPro::jAOut, s.io, IOStrip::jMainL); } },
             { "lat_io_balout", [] (Rig& r) { auto& s = r.s(); r.patch (s.io, IOStrip::jAudioL, s.vcfH, VCF1973::jBalIn); } },
+            // waveshaper sections cascade inside one tick: forward (0 smp) and backward (1 smp)
+            { "lat_io_tws_cascade", [] (Rig& r) { auto& s = r.s();
+                                             r.patch (s.io, IOStrip::jAudioL, s.tws, TWS::jIn0); r.patch (s.tws, TWS::jB0, s.tws, TWS::jIn1);
+                                             r.patch (s.tws, TWS::jB1, s.io, IOStrip::jMainL); } },
+            { "lat_io_tws_backward", [] (Rig& r) { auto& s = r.s();
+                                             r.patch (s.io, IOStrip::jAudioL, s.tws, TWS::jIn1); r.patch (s.tws, TWS::jB1, s.tws, TWS::jIn0);
+                                             r.patch (s.tws, TWS::jB0, s.io, IOStrip::jMainL); } },
+            // CV-PRO B section feeds A section of the same module, then a module earlier in tick order
+            { "lat_io_gates_cvpro_tws", [] (Rig& r) { auto& s = r.s(); s.gates->ctls[DualGates::cMode0].v = 0.0f; s.gates->ctls[DualGates::cGain0].v = 1.0f;
+                                             s.cvproP->ctls[CVPro::cA1].v = 1.0f;
+                                             r.patch (s.io, IOStrip::jAudioL, s.gates, DualGates::jIn0); r.patch (s.gates, DualGates::jOut0, s.cvproP, CVPro::jA1);
+                                             r.patch (s.cvproP, CVPro::jAOut, s.tws, TWS::jIn0); r.patch (s.tws, TWS::jB0, s.io, IOStrip::jMainL); } },
         };
         for (auto& rt : routes)
         {
+            // Impulse response = (patch with impulse) - (same patch, silent input), so a module's
+            // own idle output (e.g. the waveshaper's DC settling) does not hide the impulse.
             Rig r (sr); auto& s = r.s(); rt.wire (r);
-            s.io->ctls[IOStrip::cVolume].v = 0.8f;
+            Rig q (sr); rt.wire (q);
+            s.io->ctls[IOStrip::cVolume].v = 0.8f; q.s().io->ctls[IOStrip::cVolume].v = 0.8f;
             render (rt.name, "latency", r, 0, 1024,
-                    [&] (long i) { s.io->audioL = (i == t0) ? 0.01f : 0.0f; },
-                    { { "out", [&] { return r.masterL(); } } },
-                    Meta().num ("t0", (double) t0).num ("reported_latency", 0.0));
+                    [&] (long i) { s.io->audioL = (i == t0) ? 0.01f : 0.0f; q.s().io->audioL = 0.0f; q.s().engine.tick(); },
+                    { { "out", [&] { return r.masterL() - q.masterL(); } } },
+                    Meta().num ("t0", (double) t0).num ("reported_latency", (double) reportedLatency (s, 0)));
         }
     }
 
@@ -625,6 +648,7 @@ static ScanResult scanScenario (int scenario, double sr, int block, double secon
         for (int k = 0; k < block; ++k, ++i)
         {
             ns.apply (s, i);
+            runInputPhase (s.engine, 0);
             for (auto& m : s.engine.mods)
             {
                 std::feclearexcept (FE_UNDERFLOW);

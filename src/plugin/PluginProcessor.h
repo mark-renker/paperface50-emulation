@@ -52,6 +52,7 @@ public:
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout makeLayout();
     void applyParams();
+    void updateLatency();
     juce::ValueTree cablesToTree();
     void cablesFromTree (const juce::ValueTree&);
 

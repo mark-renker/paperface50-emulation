@@ -59,6 +59,22 @@ public:
     virtual void prepare (double sampleRate) { sr = (float) sampleRate; }
     virtual void tick() = 0; // one sample: read inputs, write jack values
 
+    // Optional first phase, run for every such module before any module's tick().
+    // A module whose outputs come from outside the graph (the I/O strip: MIDI, host
+    // clock, DAW audio in) writes them here, so modules ticked earlier than it in
+    // creation order still see this sample's value instead of the previous one.
+    virtual bool hasInputPhase() const { return false; }
+    virtual void tickInputs() {}
+    virtual bool isInputPhaseJack (int /*jack*/) const { return false; }
+
+    // Latency model, used by Engine::pathLatency (no effect on the audio).
+    // A module passes input to output in the same sample. Jacks may belong to
+    // independent sections (-1 = whole module): a signal only crosses from an input
+    // to an output of the same section, and a cable from one section's output to a
+    // later section's input is read in the same tick (sections run in order).
+    virtual int  sectionOf (int /*jack*/) const { return -1; }
+    virtual bool passesThrough (int /*inJack*/) const { return true; } // false: input only taps (e.g. BAL IN)
+
     // -- helpers wired by Engine::rebuild() --------------------------------
     float in (int jackIdx) const;        // summed, rail-clamped input
     bool  connected (int jackIdx) const; // any cable on this jack?
@@ -157,6 +173,8 @@ public:
     // itself fed by an Out elsewhere; otherwise it acts as an output.
     void rebuild()
     {
+        inputPhase.clear();
+        for (auto& m : mods) if (m->hasInputPhase()) inputPhase.push_back (m.get());
         for (auto& m : mods)
         {
             m->feeds.assign (m->jacks.size(), {});
@@ -199,7 +217,96 @@ public:
         }
     }
 
-    void tick() { for (auto& m : mods) m->tick(); }
+    void tick()
+    {
+        for (auto* m : inputPhase) m->tickInputs();
+        for (auto& m : mods) m->tick();
+    }
+
+    // Shortest signal delay, in whole samples, from any of `srcs` (output jacks) to any
+    // of `sinks` (input jacks), following the cables and the tick order: a cable into a
+    // module ticked later in the same sample costs 0, one into a module ticked earlier
+    // (or into itself) costs 1, because that module reads last sample's value. Returns
+    // -1 when no path exists. Modules are assumed to have no internal delay.
+    int pathLatency (const std::vector<std::pair<int,int>>& srcs,
+                     const std::vector<std::pair<int,int>>& sinks) const
+    {
+        constexpr int kInf = 1 << 28;
+        const int nm = (int) mods.size();
+        // owner of every jack value pointer, to map feeds back to (module, jack)
+        std::vector<std::vector<int>> outT (mods.size());
+        for (int m = 0; m < nm; ++m) outT[(size_t) m].assign (mods[(size_t) m]->jacks.size(), kInf);
+        auto ownerOf = [&] (const float* p, int& om, int& oj)
+        {
+            for (int m = 0; m < nm; ++m)
+            {
+                auto& js = mods[(size_t) m]->jacks;
+                if (! js.empty() && p >= &js.front().value && p <= &js.back().value)
+                    for (int j = 0; j < (int) js.size(); ++j)
+                        if (&js[(size_t) j].value == p) { om = m; oj = j; return true; }
+            }
+            return false;
+        };
+        // samples between source jack (sm, sj) being written and input (dm, dj) reading it
+        auto feedDelay = [&] (int sm, int sj, int dm, int dj)
+        {
+            if (mods[(size_t) sm]->isInputPhaseJack (sj)) return 0; // written before any tick
+            if (sm != dm) return sm < dm ? 0 : 1;                    // tick order
+            int so = mods[(size_t) sm]->sectionOf (sj), si = mods[(size_t) dm]->sectionOf (dj);
+            return (so >= 0 && si >= 0 && so < si) ? 0 : 1;          // earlier section of itself
+        };
+        for (auto& s : srcs) outT[(size_t) s.first][(size_t) s.second] = 0;
+        // Bellman-Ford over 0/1 edge weights; the graph is tiny
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (int m = 0; m < nm; ++m)
+            {
+                auto& mod = *mods[(size_t) m];
+                for (int ij = 0; ij < (int) mod.feeds.size(); ++ij)
+                {
+                    int arrive = kInf;
+                    for (auto* p : mod.feeds[(size_t) ij].src)
+                    {
+                        int sm = 0, sj = 0;
+                        if (! ownerOf (p, sm, sj)) continue;
+                        int t = outT[(size_t) sm][(size_t) sj];
+                        if (t >= kInf) continue;
+                        int d;
+                        d = feedDelay (sm, sj, m, ij);
+                        arrive = std::min (arrive, t + d);
+                    }
+                    if (arrive >= kInf || ! mod.passesThrough (ij)) continue;
+                    for (int oj = 0; oj < (int) mod.jacks.size(); ++oj)
+                    {
+                        auto& J = mod.jacks[(size_t) oj];
+                        bool isOut = J.type == JackType::Out || (J.type == JackType::Bi && ! J.biDriven);
+                        if (! isOut || mod.isInputPhaseJack (oj)) continue;
+                        int si = mod.sectionOf (ij), so = mod.sectionOf (oj);
+                        if (si >= 0 && so >= 0 && si != so) continue;
+                        if (arrive < outT[(size_t) m][(size_t) oj]) { outT[(size_t) m][(size_t) oj] = arrive; changed = true; }
+                    }
+                }
+            }
+        }
+        int best = kInf;
+        for (auto& k : sinks)
+        {
+            auto& mod = *mods[(size_t) k.first];
+            for (auto* p : mod.feeds[(size_t) k.second].src)
+            {
+                int sm = 0, sj = 0;
+                if (! ownerOf (p, sm, sj)) continue;
+                int t = outT[(size_t) sm][(size_t) sj];
+                if (t >= kInf) continue;
+                int d = feedDelay (sm, sj, k.first, k.second);
+                best = std::min (best, t + d);
+            }
+        }
+        return best >= kInf ? -1 : best;
+    }
+
+    std::vector<Module*> inputPhase; // modules with tickInputs(), rebuilt with the feeds
 };
 
 } // namespace pf50
