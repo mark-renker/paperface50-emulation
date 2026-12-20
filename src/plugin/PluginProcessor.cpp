@@ -84,6 +84,7 @@ void PF50Processor::prepareToPlay (double sr, int)
         const juce::SpinLock::ScopedLockType sl (engineLock);
         sys.prepare (sr);
     }
+    snapParams = true;
     updateLatency();
 }
 
@@ -100,8 +101,13 @@ void PF50Processor::updateLatency()
     if (lat != getLatencySamples()) setLatencySamples (lat);
 }
 
-void PF50Processor::applyParams()
+void PF50Processor::applyParams (int blockSamples)
 {
+    // Continuous knobs glide to the host's value across this block (one linear ramp per
+    // block, so automation becomes a continuous line instead of a staircase at the block
+    // rate). Switches and buttons jump. After prepare, a patch load or a state restore,
+    // everything jumps, so a render does not depend on the block size.
+    const bool snap = snapParams.exchange (false);
     size_t i = 0;
     for (auto& m : sys.engine.mods)
         for (auto& c : m->ctls)
@@ -109,7 +115,10 @@ void PF50Processor::applyParams()
             // getRawParameterValue returns the denormalized value: for choice
             // params that is already the index (0..steps-1), which is exactly
             // what the engine's ctls expect.
-            c.v = paramPtrs[i++]->load();
+            const float want = paramPtrs[i++]->load();
+            const float heading = c.ramp > 0 ? c.target : c.v;
+            if (snap || c.steps > 0) sys.engine.setTarget (c, want, 1);
+            else if (want != heading) sys.engine.setTarget (c, want, blockSamples);
         }
     // momentary overrides (panel buttons held with the mouse)
     for (auto& mf : momentaries)
@@ -125,7 +134,7 @@ void PF50Processor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
     const juce::SpinLock::ScopedTryLockType sl (engineLock);
     if (! sl.isLocked()) { buf.clear(); return; }
 
-    applyParams();
+    applyParams (n);
 
     // choice params arrive normalized 0..1 from getRawParameterValue; rescale 3-state
     // (handled in applyParams)
@@ -299,6 +308,7 @@ void PF50Processor::setStateInformation (const void* data, int size)
 {
     auto root = juce::ValueTree::readFromData (data, (size_t) size);
     if (! root.isValid() || ! root.hasType ("PF50")) return;
+    snapParams = true;
     auto params = root.getChildWithName (apvts.state.getType());
     if (params.isValid()) apvts.replaceState (params);
     auto cab = root.getChildWithName ("CABLES");
@@ -409,6 +419,7 @@ void PF50Processor::loadFactoryPatch (int index)
             for (int st = 0; st < 4; ++st) set (s.seq4a, st, 0.25f + 0.11f * st);
             break;
     }
+    snapParams = true; // a new patch jumps to its settings instead of gliding there
 }
 
 juce::AudioProcessorEditor* PF50Processor::createEditor() { return new PF50Editor (*this); }

@@ -38,9 +38,9 @@ Output goes to `bench/out/` (`report.md`, `metrics.json`, `*.png`, raw captures)
 * **1973 VCF:** small-signal impulse responses; natural frequency (band-pass peak) vs knob law in cents, resonance peak vs the expected 1/k, LP/HP slopes, LP -3 dB point.
 * **DC and idle noise:** DC on the bipolar outputs, and silence through every audio path (must stay exact zero or below -140 dB).
 * **Latency:** impulse through FX routes, measured vs reported, at engine level (`System::audioLatency()`) and on the real plugin (`getLatencySamples()`). Routes cover direct, single-module, BAL OUT, backward cables in tick order, and waveshaper sections cascading forward and backward.
-* **Parameter stepping:** a knob updated once per host block (as `processBlock` does) vs per sample; residual level and its 2–20 kHz part.
+* **Parameter stepping (zipper):** a knob swept over 1 s with a 997 Hz tone through it, updated once per host block (64 and 512 samples) exactly as `processBlock` does. Gate: power more than 40 Hz from every harmonic (block-rate sidebands) at most -80 dB re the tone; the per-sample sweep is shown as the floor. On the real FX plugin, a knob automated once per 512-sample block must change the output by even per-sample steps (largest step ≤ 1.5x the mean; a staircase is ~512x).
 * **Denormals:** with FTZ/DAZ off, the IEEE underflow flag is checked around every module's `tick()`, plus a scan of jacks, LEDs and filter state for subnormals.
-* **CPU:** six scenarios (idle, the four factory patches, an all-modules stress patch), FTZ on/off, 5 interleaved repetitions. Headline is the best repetition (min-time estimator), because shared machines are bimodally noisy (about 2x between reps here). Against a reference, both trees are timed interleaved on the same machine; a slowdown over 10% warns (`--strict-cpu` makes it fail).
+* **CPU:** seven scenarios (idle, the four factory patches, an all-modules stress patch, and the stress patch with every continuous knob automated each block), FTZ on/off, 5 interleaved repetitions. Headline is the best repetition (min-time estimator), because shared machines are bimodally noisy (about 2x between reps here). Against a reference, both trees are timed interleaved on the same machine; a slowdown over 10% warns (`--strict-cpu` makes it fail).
 
 ## Conventions
 

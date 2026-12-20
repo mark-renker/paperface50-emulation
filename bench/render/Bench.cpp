@@ -118,6 +118,11 @@ template <typename E> static auto runInputPhase (E& e, int) -> decltype (e.input
 template <typename E> static void runInputPhase (E&, long) {}
 template <typename S> static auto reportedLatency (S& s, int) -> decltype (s.audioLatency()) { return s.audioLatency(); }
 template <typename S> static int reportedLatency (S&, long) { return 0; }
+// Host-style knob update: the plugin calls Engine::setTarget once per block (a ramp over
+// the block) where the engine has it; older engines just jump at the block start.
+template <typename E> static auto setKnob (E& e, Ctl& c, float v, int samples, int) -> decltype (e.setTarget (c, v, samples), void())
+{ e.setTarget (c, v, samples); }
+template <typename E> static void setKnob (E&, Ctl& c, float v, int, long) { c.v = v; }
 
 static Manifest gMan;
 static bool gQuick = false;
@@ -541,11 +546,12 @@ static void renderAll()
         {
             Rig r (sr); auto& s = r.s();
             s.gates->ctls[DualGates::cMode0].v = 0.0f;
+            s.gates->ctls[DualGates::cGain0].v = 0.25f;
             r.patch (s.io, IOStrip::jAudioL, s.gates, DualGates::jIn0);
             render ("zip_gates_b" + std::to_string (block), "zipper", r, 0, n,
                     [&] (long i) {
-                        long i0 = (i / block) * block; // processBlock applies params once per block
-                        s.gates->ctls[DualGates::cGain0].v = (float) (0.25 + 0.75 * (double) i0 / n);
+                        if (i % block == 0) // processBlock applies params once per block
+                            setKnob (s.engine, s.gates->ctls[DualGates::cGain0], (float) (0.25 + 0.75 * (double) i / n), block, 0);
                         s.io->audioL = sineAt (A, 997.0, sr, i); },
                     { { "out", [&] { return s.gates->jacks[DualGates::jOut0].value; } } },
                     Meta().num ("block", block).num ("ref_amp", A));
@@ -554,11 +560,12 @@ static void renderAll()
         {
             Rig r (sr); auto& s = r.s();
             s.vcfH->ctls[VCF1973::cQ].v = 0.5f;
+            s.vcfH->ctls[VCF1973::cFreq].v = 0.3f;
             r.patch (s.io, IOStrip::jAudioL, s.vcfH, VCF1973::jIn);
             render ("zip_vcf_b" + std::to_string (block), "zipper", r, 0, n,
                     [&] (long i) {
-                        long i0 = (i / block) * block;
-                        s.vcfH->ctls[VCF1973::cFreq].v = (float) (0.3 + 0.5 * (double) i0 / n);
+                        if (i % block == 0)
+                            setKnob (s.engine, s.vcfH->ctls[VCF1973::cFreq], (float) (0.3 + 0.5 * (double) i / n), block, 0);
                         s.io->audioL = sineAt (A, 997.0, sr, i); },
                     { { "out", [&] { return s.vcfH->jacks[VCF1973::jLow].value; } } },
                     Meta().num ("block", block).num ("ref_amp", A));
@@ -603,11 +610,27 @@ static void setupScenario (Rig& r, int scenario, NoteScript& ns, double sr)
     else if (scenario == 5) stressPatch (s);
 }
 
+// Every continuous knob moved by the host each block, as processBlock would apply an
+// automation pass on all of them (worst case for parameter smoothing).
+static constexpr int kAutomatedScenario = 6;
+static void automateAll (System& s, long i, double sr, int block)
+{
+    int idx = 0;
+    for (auto& m : s.engine.mods)
+        for (auto& c : m->ctls)
+        {
+            if (c.steps > 0) continue;
+            float v = (float) (0.5 + 0.3 * std::sin (2.0 * kPi * 0.5 * (double) i / sr + 0.7 * idx++));
+            setKnob (s.engine, c, v, block, 0);
+        }
+}
+
 static CpuResult runCpu (int scenario, bool ftz, double sr, int block, double seconds)
 {
     FlushMode::set (ftz);
     Rig r (sr); auto& s = r.s();
-    NoteScript ns; setupScenario (r, scenario, ns, sr);
+    const bool automate = scenario == kAutomatedScenario; // stress patch with every knob automated
+    NoteScript ns; setupScenario (r, automate ? kAutomatedScenario - 1 : scenario, ns, sr);
     const long total = (long) (seconds * sr);
     const int nb = (int) (total / block);
     CpuResult res; res.blockNs.reserve ((size_t) nb);
@@ -615,6 +638,7 @@ static CpuResult runCpu (int scenario, bool ftz, double sr, int block, double se
     for (int b = 0; b < nb; ++b)
     {
         auto t0 = std::chrono::steady_clock::now();
+        if (automate) automateAll (s, i, sr, block);
         for (int k = 0; k < block; ++k, ++i)
         {
             ns.apply (s, i);
@@ -668,14 +692,14 @@ static void cpuAll (const std::string& dir)
 {
     const double sr = 48000.0; const int block = 128;
     const double seconds = gQuick ? 2.0 : 6.0; const int reps = gQuick ? 1 : 5;
-    const char* scen[] = { "idle_unpatched", "first_voice", "serge_bongos", "random_dance", "sequenced_line", "stress_all_modules" };
+    const char* scen[] = { "idle_unpatched", "first_voice", "serge_bongos", "random_dance", "sequenced_line", "stress_all_modules", "stress_all_knobs_automated" };
     FILE* f = std::fopen ((dir + "/cpu.json").c_str(), "w");
     if (! f) { std::perror ("cpu.json"); return; }
     std::fprintf (f, "{\"sr\":%g,\"block\":%d,\"seconds\":%g,\"ftz_supported\":%s,\"runs\":[\n", sr, block, seconds, FlushMode::supported() ? "true" : "false");
     bool first = true; double sinkAll = 0;
     // reps interleave FTZ on/off and scenarios so slow drift on a shared machine hits all equally
     for (int rep = 0; rep < reps; ++rep)
-        for (int sc = 0; sc < 6; ++sc)
+        for (int sc = 0; sc < 7; ++sc)
             for (int ftz = 1; ftz >= 0; --ftz)
             {
                 auto res = runCpu (sc, ftz == 1, sr, block, seconds);

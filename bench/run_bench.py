@@ -184,22 +184,24 @@ def analyse_renders(cases: dict) -> dict:
                                  "rms_dbfs": A.db_amp(math.sqrt(np.mean(L ** 2))),
                                  "dc_dbfs": A.db_amp(np.mean(L)), "silent": bool(np.all(L == 0) and np.all(R == 0)),
                                  "over_0dbfs": int(np.sum(np.abs(L) > 1.0) + np.sum(np.abs(R) > 1.0))})
-    # zipper: residual of block-stepped knob vs per-sample knob
+    # zipper: sidebands of a knob swept once per host block, plus the residual against
+    # the per-sample sweep (which also contains the smoother's one-block lag)
     for mod in ("gates", "vcf"):
         ref = cases.get(f"zip_{mod}_b1")
         if not ref:
             continue
+        floor = A.sideband_ratio(ref["data"]["out"].astype(np.float64), 48000.0, 997.0)
         for b in (64, 512):
             c = cases.get(f"zip_{mod}_b{b}")
             if not c:
                 continue
-            d = c["data"]["out"].astype(np.float64) - ref["data"]["out"].astype(np.float64)
-            sp = A.Spectrum(d, 48000.0)
-            hf = float(sp.p[(sp.freqs > 2000) & (sp.freqs < 20000)].sum())
+            x = c["data"]["out"].astype(np.float64)
+            d = x - ref["data"]["out"].astype(np.float64)
             m["zipper"].append({"module": mod, "block": b,
+                                "sideband_db": A.sideband_ratio(x, 48000.0, 997.0),
+                                "sideband_per_sample_db": floor,
                                 "residual_rms_db": A.db_amp(math.sqrt(np.mean(d ** 2)) / 2.5),
-                                "residual_peak_db": A.db_amp(np.max(np.abs(d)) / 2.5),
-                                "residual_hf_db": A.db(hf / (2.5 ** 2 / 2))})
+                                "residual_peak_db": A.db_amp(np.max(np.abs(d)) / 2.5)})
     return m
 
 
@@ -393,6 +395,9 @@ def check_spec(g: Gates, m: dict, cpu: dict | None, plugin: dict | None):
         g.spec(f"factory.{f['patch']}.headroom", f["peak_dbfs"] <= t["factory_max_peak_dbfs"],
                f"peak {fmt(f['peak_dbfs'])} dBFS (limit {t['factory_max_peak_dbfs']})")
         g.spec(f"factory.{f['patch']}.dc", f["dc_dbfs"] <= t["dc_max_db"], f"DC {fmt(f['dc_dbfs'])} dBFS")
+    for z in m["zipper"]:
+        g.spec(f"zipper.{z['module']}.b{z['block']}", z["sideband_db"] <= t["zipper_sideband_max_db"],
+               f"sidebands {fmt(z['sideband_db'])} dB re the swept tone (limit {t['zipper_sideband_max_db']}; per-sample sweep {fmt(z['sideband_per_sample_db'])})")
     for lat in m["latency"]:
         g.spec(f"latency.{lat['route']}", lat["measured"] == lat["reported"],
                f"measured {lat['measured']} smp, reported {lat['reported']}")
@@ -413,6 +418,11 @@ def check_spec(g: Gates, m: dict, cpu: dict | None, plugin: dict | None):
             for p in pj["patches"]:
                 g.spec(f"plugin.{var}.patch{p['patch']}.block_invariance", p["block_invariance_max_abs"] == 0.0,
                        f"max |diff| across block sizes {p['block_invariance_max_abs']:.3g}")
+            pg = pj.get("param_glide")
+            if pg:
+                ratio = pg["max_step"] / pg["mean_step"] if pg["mean_step"] > 0 else float("inf")
+                g.spec("plugin.fx.param_glide", ratio <= 1.5,
+                       f"knob automated once per {pg['block']}-sample block: largest sample step {ratio:.2f}x the mean step (a staircase is ~{pg['block']}x)")
             for r in pj.get("fx_routes", []):
                 rep = r.get("reported_latency", pj["reported_latency"])
                 g.spec(f"plugin.fx.latency.{r['route']}", r["measured_latency"] == rep,
@@ -438,7 +448,7 @@ def metric_index(m: dict) -> dict:
     for d in m["dc"]:
         out[f"dc.{d['case']}.{d['probe']}"] = d["dc_db"]
     for z in m["zipper"]:
-        out[f"zipper.{z['module']}.b{z['block']}.residual_rms_db"] = z["residual_rms_db"]
+        out[f"zipper.{z['module']}.b{z['block']}.sideband_db"] = z["sideband_db"]
     return {k: (None if v is None else float(v)) for k, v in out.items()}
 
 
@@ -638,9 +648,12 @@ def write_report(path: Path, ctx: dict) -> None:
     L.append("\n| latency route (engine) | measured | reported | peak gain dB |\n|---|---|---|---|")
     for lat in m["latency"]:
         L.append(f"| {lat['route']} | {lat['measured']} | {lat['reported']} | {lat['peak_gain_db']:+.2f} |")
-    L.append("\n| knob stepped per block | block | residual rms (dB) | residual peak | residual 2–20 kHz |\n|---|---|---|---|---|")
+    L.append("\nKnob swept over 1 s, updated once per host block as `processBlock` does; 997 Hz tone through it. "
+             "Sidebands = power more than 40 Hz from every harmonic, re the power near them (the per-sample sweep is the floor). "
+             "The residual against the per-sample sweep includes any smoothing lag, so it is shown but not gated.")
+    L.append("\n| knob, per-block updates | block | sidebands (dB) | per-sample floor | residual rms (dB) | residual peak |\n|---|---|---|---|---|---|")
     for z in m["zipper"]:
-        L.append(f"| {z['module']} | {z['block']} | {fmt(z['residual_rms_db'])} | {fmt(z['residual_peak_db'])} | {fmt(z['residual_hf_db'])} |")
+        L.append(f"| {z['module']} | {z['block']} | {fmt(z['sideband_db'])} | {fmt(z['sideband_per_sample_db'])} | {fmt(z['residual_rms_db'])} | {fmt(z['residual_peak_db'])} |")
     L.append("\n| factory patch (engine mirror) | peak dBFS | rms dBFS | DC dBFS | silent | samples > 0 dBFS |\n|---|---|---|---|---|---|")
     for f in m["factory"]:
         L.append(f"| {f['patch']} | {fmt(f['peak_dbfs'])} | {fmt(f['rms_dbfs'])} | {fmt(f['dc_dbfs'])} | {f['silent']} | {f['over_0dbfs']} |")
