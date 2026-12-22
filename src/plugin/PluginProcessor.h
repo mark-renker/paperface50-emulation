@@ -51,7 +51,7 @@ public:
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout makeLayout();
-    void applyParams();
+    void applyParams (int blockSamples);
     void updateLatency();
     juce::ValueTree cablesToTree();
     void cablesFromTree (const juce::ValueTree&);
@@ -61,6 +61,7 @@ private:
     std::vector<std::unique_ptr<MomentaryFlag>> momentaries;
 
     std::atomic<int> cableVer { 0 };
+    std::atomic<bool> snapParams { true };
     int heldNote = -1; float heldVel = 0;
     juce::SortedSet<int> notesDown;
     double clockPhase = 0; bool wasPlaying = false;

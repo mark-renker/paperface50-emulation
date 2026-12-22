@@ -148,6 +148,36 @@ int main (int argc, char** argv)
            << ",\"peak\":" << juce::String (peak, 9) << "}";
     }
     js << "]";
+
+    // Knob automation on the real processor: DC into DUAL GATES (DC mode), GAIN moved
+    // from 0.25 to 1.0 over 1 s by the host once per 512-sample block. A staircase puts
+    // the whole block's change into one sample; a glide spreads it evenly.
+    {
+        PF50Processor proc;
+        const int B = 512, nb = (int) (SR / B);
+        proc.setRateAndBufferSizeDetails (SR, B);
+        proc.prepareToPlay (SR, B);
+        auto& s = proc.sys;
+        auto* gain = proc.apvts.getParameter (PF50Processor::paramID (*s.gates, pf50::DualGates::cGain0));
+        if (auto* p = proc.apvts.getParameter (PF50Processor::paramID (*s.gates, pf50::DualGates::cMode0))) p->setValueNotifyingHost (0.0f);
+        gain->setValueNotifyingHost (0.25f);
+        proc.addCable (s.engine.indexOf (s.io), pf50::IOStrip::jAudioL, s.engine.indexOf (s.gates), pf50::DualGates::jIn0);
+        proc.addCable (s.engine.indexOf (s.gates), pf50::DualGates::jOut0, s.engine.indexOf (s.io), pf50::IOStrip::jMainL);
+        juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer midi;
+        std::vector<float> y;
+        for (int b = 0; b < nb + 2; ++b)
+        {
+            gain->setValueNotifyingHost (0.25f + 0.75f * (float) std::min (b, nb) / (float) nb);
+            for (int i = 0; i < B; ++i) { buf.setSample (0, i, 0.25f); buf.setSample (1, i, 0.25f); }
+            proc.processBlock (buf, midi);
+            for (int i = 0; i < B; ++i) y.push_back (buf.getSample (0, i));
+        }
+        // steps over the automated span (from the 2nd block on, so the start-up snap is excluded)
+        double maxStep = 0, total = 0; int cnt = 0;
+        for (size_t i = (size_t) B + 1; i < (size_t) (nb + 1) * B; ++i) { double d = std::fabs ((double) y[i] - y[i - 1]); maxStep = std::max (maxStep, d); total += d; ++cnt; }
+        js << ",\"param_glide\":{\"block\":" << B << ",\"max_step\":" << juce::String (maxStep, 12)
+           << ",\"mean_step\":" << juce::String (total / cnt, 12) << "}";
+    }
 #endif
     js << "}";
     auto jf = out.getChildFile (juce::String ("plugin_") + kVariant + ".json");

@@ -15,6 +15,7 @@
     "dc_max_db": -60,
     "factory_min_peak_dbfs": -40,
     "factory_max_peak_dbfs": -1.0,
+    "zipper_sideband_max_db": -80,
     "cpu_min_rtf": 10,
     "cpu_p99_block_pct": 25
   },

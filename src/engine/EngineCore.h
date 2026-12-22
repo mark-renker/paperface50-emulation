@@ -38,9 +38,12 @@ struct Jack
 struct Ctl
 {
     const char* name = "";
-    float v = 0.0f;      // current (possibly smoothed by plugin layer)
+    float v = 0.0f;      // current value, read by the module every tick
     float def = 0.0f;
     int   steps = 0;     // 0 = continuous; 2 = toggle; 3 = 3-pos switch...
+    // linear ramp toward a new value (Engine::setTarget); inactive when ramp == 0
+    float target = 0.0f, start = 0.0f, inc = 0.0f;
+    int   ramp = 0, len = 0;
 };
 
 class Engine;
@@ -139,6 +142,10 @@ public:
 
     void prepare (double sampleRate)
     {
+        size_t nCtl = 0;
+        for (auto& m : mods) nCtl += m->ctls.size();
+        for (auto* c : ramping) { c->v = c->target; c->ramp = 0; }
+        ramping.clear(); ramping.reserve (nCtl);
         for (auto& m : mods) { m->prepare (sampleRate); }
         rebuild();
     }
@@ -219,9 +226,44 @@ public:
 
     void tick()
     {
+        if (! ramping.empty()) advanceRamps();
         for (auto* m : inputPhase) m->tickInputs();
         for (auto& m : mods) m->tick();
     }
+
+    // Move a continuous control to `value` along a straight line over `samples` ticks
+    // (the value is reached on the last of them), instead of jumping. Switches and
+    // buttons (steps > 0), and samples <= 1, jump. Retargeting mid-ramp starts the new
+    // line from wherever the control is. No allocation: `ramping` is reserved in prepare().
+    void setTarget (Ctl& c, float value, int samples)
+    {
+        if (c.steps > 0 || samples <= 1 || value == c.v)
+        {
+            c.v = c.target = value;
+            if (c.ramp > 0) { c.ramp = 0; ramping.erase (std::find (ramping.begin(), ramping.end(), &c)); }
+            return;
+        }
+        if (c.ramp > 0 && c.target == value) return; // already heading there
+        if (c.ramp == 0) ramping.push_back (&c);
+        c.target = value;
+        c.start = c.v;
+        c.ramp = c.len = samples;
+        c.inc = (value - c.v) / (float) samples;
+    }
+    void advanceRamps()
+    {
+        size_t w = 0;
+        for (size_t r = 0; r < ramping.size(); ++r)
+        {
+            Ctl& c = *ramping[r];
+            // start + k * inc rather than v += inc: accumulating a step that is tiny next
+            // to v drifts by up to the step itself over a long ramp
+            if (--c.ramp > 0) { c.v = c.start + c.inc * (float) (c.len - c.ramp); ramping[w++] = &c; }
+            else c.v = c.target; // land exactly
+        }
+        ramping.resize (w);
+    }
+    std::vector<Ctl*> ramping;
 
     // Shortest signal delay, in whole samples, from any of `srcs` (output jacks) to any
     // of `sinks` (input jacks), following the cables and the tick order: a cable into a
