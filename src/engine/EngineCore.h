@@ -77,6 +77,9 @@ public:
     // later section's input is read in the same tick (sections run in order).
     virtual int  sectionOf (int /*jack*/) const { return -1; }
     virtual bool passesThrough (int /*inJack*/) const { return true; } // false: input only taps (e.g. BAL IN)
+    // Delay, in whole samples, a module adds between an input and an output (e.g. the
+    // waveshaper's oversampling filters). 0 for almost everything.
+    virtual int  internalLatency (int /*inJack*/, int /*outJack*/) const { return 0; }
 
     // -- helpers wired by Engine::rebuild() --------------------------------
     float in (int jackIdx) const;        // summed, rail-clamped input
@@ -326,7 +329,8 @@ public:
                         if (! isOut || mod.isInputPhaseJack (oj)) continue;
                         int si = mod.sectionOf (ij), so = mod.sectionOf (oj);
                         if (si >= 0 && so >= 0 && si != so) continue;
-                        if (arrive < outT[(size_t) m][(size_t) oj]) { outT[(size_t) m][(size_t) oj] = arrive; changed = true; }
+                        const int t = arrive + mod.internalLatency (ij, oj);
+                        if (t < outT[(size_t) m][(size_t) oj]) { outT[(size_t) m][(size_t) oj] = t; changed = true; }
                     }
                 }
             }

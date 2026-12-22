@@ -10,6 +10,7 @@
       "limit": -40,
       "max_f0": 7500
     },
+    "tws_harmonic_match_db": 0.1,
     "vcf_cutoff_cents": 5,
     "vcf_slope_tol_db": 1.0,
     "dc_max_db": -60,
@@ -41,26 +42,6 @@
     "alias.vco_saw.4973": {
       "recorded": "2026-11-20",
       "note": "2-point polyBLEP saw: matches an independent numpy polyBLEP to 0.1 dB, so this is the method's ceiling, not a coding error. Engine at 2x gives -52..-68 dBc, 4x -70..-88 dBc."
-    },
-    "alias.tws.3001.d100": {
-      "recorded": "2026-11-20",
-      "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
-    },
-    "alias.tws.7019.d25": {
-      "recorded": "2026-11-20",
-      "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
-    },
-    "alias.tws.7019.d50": {
-      "recorded": "2026-11-20",
-      "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
-    },
-    "alias.tws.7019.d75": {
-      "recorded": "2026-11-20",
-      "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
-    },
-    "alias.tws.7019.d100": {
-      "recorded": "2026-11-20",
-      "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
     },
     "denormal.idle_unpatched": {
       "recorded": "2026-11-20",

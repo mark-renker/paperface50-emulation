@@ -184,6 +184,26 @@ def analyse_renders(cases: dict) -> dict:
                                  "rms_dbfs": A.db_amp(math.sqrt(np.mean(L ** 2))),
                                  "dc_dbfs": A.db_amp(np.mean(L)), "silent": bool(np.all(L == 0) and np.all(R == 0)),
                                  "over_0dbfs": int(np.sum(np.abs(L) > 1.0) + np.sum(np.abs(R) > 1.0))})
+    # waveshaper: wanted harmonics at the base rate vs the same case rendered at 96 kHz
+    # (decimated with the bench's linear-phase FIR), i.e. what oversampling must preserve
+    m["tws_harm"] = []
+    for name, c in sorted(cases.items()):
+        if c["group"] != "tws_alias" or int(round(c["sr"])) != 48000:
+            continue
+        hi = cases.get(name[:-len("48k")] + "96k")
+        if not hi:
+            continue
+        def harm_db(cc):
+            x = cc["data"]["out"]
+            x48 = A.decimate_to_48k(x, cc["sr"])[:48000] if cc["sr"] > 48000 else x[:48000]
+            sp = A.Spectrum(x48, 48000.0)
+            f0 = cc["meta"]["f0"]
+            return np.array([A.db(sp.tone_power(k * f0) / (2.5 ** 2 / 2)) for k in range(1, int(20000 // f0) + 1)])
+        a, b = harm_db(c), harm_db(hi)
+        sel = b > -60.0
+        m["tws_harm"].append({"case": name, "f0": c["meta"]["f0"], "drive": c["meta"]["drive"], "n": int(sel.sum()),
+                              "max_diff_db": float(np.max(np.abs(a[sel] - b[sel]))) if sel.any() else 0.0})
+
     # zipper: sidebands of a knob swept once per host block, plus the residual against
     # the per-sample sweep (which also contains the smoother's one-block lag)
     for mod in ("gates", "vcf"):
@@ -395,6 +415,9 @@ def check_spec(g: Gates, m: dict, cpu: dict | None, plugin: dict | None):
         g.spec(f"factory.{f['patch']}.headroom", f["peak_dbfs"] <= t["factory_max_peak_dbfs"],
                f"peak {fmt(f['peak_dbfs'])} dBFS (limit {t['factory_max_peak_dbfs']})")
         g.spec(f"factory.{f['patch']}.dc", f["dc_dbfs"] <= t["dc_max_db"], f"DC {fmt(f['dc_dbfs'])} dBFS")
+    for h in m.get("tws_harm", []):
+        g.spec(f"tws_harmonics.{int(h['f0'])}.d{int(round(h['drive'] * 100))}", h["max_diff_db"] <= t["tws_harmonic_match_db"],
+               f"{h['n']} harmonics above -60 dB within {h['max_diff_db']:.3f} dB of the 96 kHz render (limit {t['tws_harmonic_match_db']})")
     for z in m["zipper"]:
         g.spec(f"zipper.{z['module']}.b{z['block']}", z["sideband_db"] <= t["zipper_sideband_max_db"],
                f"sidebands {fmt(z['sideband_db'])} dB re the swept tone (limit {t['zipper_sideband_max_db']}; per-sample sweep {fmt(z['sideband_per_sample_db'])})")
