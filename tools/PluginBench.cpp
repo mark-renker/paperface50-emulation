@@ -118,6 +118,13 @@ int main (int argc, char** argv)
               pr.addCable (idx (pr, s.gates), pf50::DualGates::jOut0, idx (pr, s.io), pf50::IOStrip::jMainL); } },
         { "in_vcf_balout", [&] (PF50Processor& pr) { auto& s = pr.sys;
               pr.addCable (idx (pr, s.io), pf50::IOStrip::jAudioL, idx (pr, s.vcfH), pf50::VCF1973::jBalIn); } },
+        { "in_gates_cvpro_out", [&] (PF50Processor& pr) { auto& s = pr.sys; // CV-PRO is ticked before GATES: 1 smp
+              if (auto* p = pr.apvts.getParameter (PF50Processor::paramID (*s.gates, pf50::DualGates::cMode0))) p->setValueNotifyingHost (0.0f);
+              if (auto* p = pr.apvts.getParameter (PF50Processor::paramID (*s.gates, pf50::DualGates::cGain0))) p->setValueNotifyingHost (1.0f);
+              if (auto* p = pr.apvts.getParameter (PF50Processor::paramID (*s.cvproP, pf50::CVPro::cA1))) p->setValueNotifyingHost (1.0f);
+              pr.addCable (idx (pr, s.io), pf50::IOStrip::jAudioL, idx (pr, s.gates), pf50::DualGates::jIn0);
+              pr.addCable (idx (pr, s.gates), pf50::DualGates::jOut0, idx (pr, s.cvproP), pf50::CVPro::jA1);
+              pr.addCable (idx (pr, s.cvproP), pf50::CVPro::jAOut, idx (pr, s.io), pf50::IOStrip::jMainL); } },
     };
     js << ",\"fx_routes\":[";
     for (size_t r = 0; r < routes.size(); ++r)
@@ -137,6 +144,7 @@ int main (int argc, char** argv)
                 if (std::fabs (buf.getSample (0, i)) > peak) { peak = std::fabs (buf.getSample (0, i)); peakAt = pos + i; }
         }
         js << (r ? "," : "") << "{\"route\":\"" << routes[r].name << "\",\"measured_latency\":" << (peakAt - t0)
+           << ",\"reported_latency\":" << proc.getLatencySamples()
            << ",\"peak\":" << juce::String (peak, 9) << "}";
     }
     js << "]";

@@ -1,0 +1,31 @@
+{
+  "about": "Intended null-test changes, declared by the change that makes them. run_bench.py applies this file only when it differs from the reference's copy. Each mismatching case takes the first entry whose globs match. 'shift': the case must equal the reference exactly after a time shift of 'lag' samples (lag > 0: the new output is earlier), or, with 'max_residual_db', come within that residual at that lag once the first 10% of the capture has passed. 'any': accepted for the stated reason; the spectral metrics are still compared with the reference.",
+  "change": "Report FX-path latency: the I/O strip writes MIDI, clock and DAW-in jacks before any module ticks",
+  "accept": [
+    {
+      "cases": ["gates_*", "vcf_*", "lat_io_gates", "lat_io_cvpro_gates", "lat_io_balout"],
+      "expect": "shift", "lag": 1,
+      "reason": "DAW-in audio now reaches every module in the same sample instead of one sample later; nothing else changes."
+    },
+    {
+      "cases": ["tws_*"],
+      "expect": "shift", "lag": 1, "max_residual_db": -120,
+      "reason": "Same one-sample advance; the waveshaper's DC blocker also saw one fewer idle sample at start-up, a transient that is gone (< -150 dB) after the first 0.1 s."
+    },
+    {
+      "cases": ["vco_*", "master_saw_*", "dc_vco_*", "dc_tws_vcf", "patch_first_voice"],
+      "expect": "any",
+      "reason": "The oscillator free-runs from sample 0 and now receives its pitch CV one sample earlier, so its phase differs by one sample at the pre-note pitch: a fractional time offset, not a whole-sample shift."
+    },
+    {
+      "cases": ["zip_*"],
+      "expect": "any",
+      "reason": "The zipper cases index their knob schedule by sample number while the audio now arrives one sample earlier, so knob and signal are offset by one sample relative to the old render."
+    },
+    {
+      "cases": ["lat_io_tws_*", "lat_io_gates_cvpro_tws"],
+      "expect": "any",
+      "reason": "New latency routes through the waveshaper: their timing is gated directly (measured == reported), and the waveshaper's idle DC transient is not shifted with the impulse."
+    }
+  ]
+}

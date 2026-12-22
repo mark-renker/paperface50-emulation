@@ -238,6 +238,7 @@ public:
         addCtl ("PROC 1", 0.5f); addCtl ("PROC 2", 0.5f); addCtl ("PROC 3", 0.5f); addCtl ("OFFSET", 0.0f);
         leds.resize (2);
     }
+    int sectionOf (int j) const override { return j / 4; }
     static float softlim (float x)
     {
         float a = std::fabs (x);
@@ -281,6 +282,7 @@ public:
         }
         addCtl ("IN", 0.75f); addCtl ("IN", 0.75f); addCtl ("IN", 0.75f);
     }
+    int sectionOf (int j) const override { return j / 5; }
     void prepare (double s) override { Module::prepare (s); for (auto& d : dc) d.prepare (sr); }
     void tick() override
     {
@@ -319,6 +321,7 @@ public:
         addCtl ("GAIN", 0.75f); addCtl ("PROC", 0.5f); addCtl ("FREQ", 0.5f);
         addCtl ("Q", 0.0f); addCtl ("LOW", 0.0f, 2);
     }
+    bool passesThrough (int j) const override { return j != jBalIn; } // BAL IN only taps to the master bus
     void prepare (double s) override { Module::prepare (s); ic1 = ic2 = 0; }
     void tick() override
     {

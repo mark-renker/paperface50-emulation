@@ -60,6 +60,19 @@ struct System
 
     void prepare (double sr) { engine.prepare (sr); }
 
+    // Structural latency of the DAW audio path in samples: shortest route from the
+    // I/O strip's IN L/R to its OUT L/R or a BAL OUT tap (which the plugin mixes into the
+    // master after each tick). 0 when the audio input is not routed to the output.
+    int audioLatency() const
+    {
+        const int iio = engine.indexOf (io);
+        std::vector<std::pair<int,int>> srcs { { iio, IOStrip::jAudioL }, { iio, IOStrip::jAudioR } };
+        std::vector<std::pair<int,int>> sinks { { iio, IOStrip::jMainL }, { iio, IOStrip::jMainR },
+                                                { engine.indexOf (vcfH), VCF1973::jBalIn },
+                                                { engine.indexOf (vcfP), VCF1973::jBalIn } };
+        return std::max (0, engine.pathLatency (srcs, sinks));
+    }
+
     // convenience for tests/presets
     bool patch (Module* a, int ja, Module* b, int jb)
     {

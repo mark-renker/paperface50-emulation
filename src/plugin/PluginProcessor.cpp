@@ -80,8 +80,24 @@ bool PF50Processor::isBusesLayoutSupported (const BusesLayout& l) const
 
 void PF50Processor::prepareToPlay (double sr, int)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.prepare (sr);
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.prepare (sr);
+    }
+    updateLatency();
+}
+
+// The DAW audio path can be 0, 1 or more samples long depending on the patch (a cable
+// into a module that is ticked earlier in the sample reads last sample's value). Report
+// the shortest IN -> OUT/BAL OUT route so the host's delay compensation lines it up.
+void PF50Processor::updateLatency()
+{
+    int lat = 0;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        lat = sys.audioLatency();
+    }
+    if (lat != getLatencySamples()) setLatencySamples (lat);
 }
 
 void PF50Processor::applyParams()
@@ -189,25 +205,38 @@ void PF50Processor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
 // ------------------------------------------------------------- cables -------
 bool PF50Processor::addCable (int mA, int jA, int mB, int jB)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    bool ok = sys.engine.connect (mA, jA, mB, jB);
-    if (ok) ++cableVer;
+    bool ok = false;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        ok = sys.engine.connect (mA, jA, mB, jB);
+        if (ok) ++cableVer;
+    }
+    if (ok) updateLatency();
     return ok;
 }
 void PF50Processor::removeCablesAt (int m, int j)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.engine.disconnectAt (m, j); ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.disconnectAt (m, j); ++cableVer;
+    }
+    updateLatency();
 }
 void PF50Processor::removeCable (const Cable& c)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.engine.removeCable (c); ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.removeCable (c); ++cableVer;
+    }
+    updateLatency();
 }
 void PF50Processor::clearAllCables()
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.engine.clearCables(); ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.clearCables(); ++cableVer;
+    }
+    updateLatency();
 }
 std::vector<Cable> PF50Processor::cableSnapshot()
 {
@@ -275,8 +304,11 @@ void PF50Processor::setStateInformation (const void* data, int size)
     auto cab = root.getChildWithName ("CABLES");
     if (cab.isValid())
     {
-        const juce::SpinLock::ScopedLockType sl (engineLock);
-        cablesFromTree (cab);
+        {
+            const juce::SpinLock::ScopedLockType sl (engineLock);
+            cablesFromTree (cab);
+        }
+        updateLatency();
     }
 }
 
@@ -298,6 +330,7 @@ void PF50Processor::loadFactoryPatch (int index)
         const juce::SpinLock::ScopedLockType sl (engineLock);
         sys.engine.clearCables();
     }
+    updateLatency();
     // neutral defaults for the master path
     set (s.io, IOStrip::cVolume, 0.8f);
 

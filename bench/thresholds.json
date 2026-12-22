@@ -21,6 +21,7 @@
   "regression": {
     "null_peak_db": -120,
     "metric_tol_db": 0.5,
+    "metric_floor_db": -100,
     "cpu_slowdown_pct": 10
   },
   "known_failures": {
@@ -59,26 +60,6 @@
     "alias.tws.7019.d100": {
       "recorded": "2026-11-20",
       "note": "Cosine folder runs at the base rate with no anti-aliasing; 2x oversampling clears it below 3 kHz, 4x needed at 7 kHz."
-    },
-    "latency.lat_io_balout": {
-      "recorded": "2026-11-20",
-      "note": "Engine ticks modules in creation order, so each cable into an earlier module (here the I/O strip, ticked last) adds one sample; getLatencySamples() is never set."
-    },
-    "latency.lat_io_cvpro_gates": {
-      "recorded": "2026-11-20",
-      "note": "Engine ticks modules in creation order, so each cable into an earlier module (here the I/O strip, ticked last) adds one sample; getLatencySamples() is never set."
-    },
-    "latency.lat_io_gates": {
-      "recorded": "2026-11-20",
-      "note": "Engine ticks modules in creation order, so each cable into an earlier module (here the I/O strip, ticked last) adds one sample; getLatencySamples() is never set."
-    },
-    "plugin.fx.latency.in_gates_out": {
-      "recorded": "2026-11-20",
-      "note": "Engine ticks modules in creation order, so each cable into an earlier module (here the I/O strip, ticked last) adds one sample; getLatencySamples() is never set."
-    },
-    "plugin.fx.latency.in_vcf_balout": {
-      "recorded": "2026-11-20",
-      "note": "Engine ticks modules in creation order, so each cable into an earlier module (here the I/O strip, ticked last) adds one sample; getLatencySamples() is never set."
     },
     "denormal.idle_unpatched": {
       "recorded": "2026-11-20",
