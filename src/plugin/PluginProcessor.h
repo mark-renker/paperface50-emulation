@@ -34,6 +34,10 @@ public:
     bool addCable (int mA, int jA, int mB, int jB);
     void removeCablesAt (int m, int j);
     void removeCable (const pf50::Cable& c);
+    // put a cable back at a given position in the creation order (used when a
+    // picked-up cable is dropped back or on an invalid target, so its place in
+    // the most-recent-first stacks is unchanged)
+    bool restoreCable (const pf50::Cable& c, int orderIndex);
     void clearAllCables();
     std::vector<pf50::Cable> cableSnapshot();
     int cableVersion() const noexcept { return cableVer.load(); }

@@ -34,6 +34,10 @@ The plug-ins appear under **Black Tie Ventures › Paperface 50 / Paperface 50 F
 
 ## Status
 
+**v1.1.0** — VCV Rack-style cable gestures (see [Patching](#patching)), stable
+cable colours and jack tooltips; DSP unchanged from v1.0, and saved sessions
+are compatible both ways (v1.0 sessions open in v1.1 and vice versa).
+
 **v1.0.0** — feature-complete first release. All hard gates green on macOS
 arm64: 73/73 headless DSP verification tests (1V/oct tracking ≤3 cents,
 12 dB/oct filter slopes, ring-mod carrier suppression, feedback-stress
@@ -69,6 +73,7 @@ present, otherwise CMake fetches JUCE 8.0.6.
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/pf50_gauntlet          # run the 73-assertion DSP verification suite
+./build/pf50_uxtests_artefacts/Release/pf50_uxtests   # editor UX suite (cable gestures, tooltips, state)
 auval -v aumu Pf50 Bktv        # after copying the AU into ~/Library/Audio/Plug-Ins/Components
 ```
 
@@ -80,11 +85,30 @@ the `.component` and `.vst3` bundles into `~/Library/Audio/Plug-Ins/`.
 Load **Paperface 50** in an instrument slot, open **PATCHES** (top right),
 choose *First Voice*, play MIDI. Audio reaches the DAW only through the I/O
 strip's **OUT L/R** jacks or a FILTER's **BAL. OUT** tap — like the hardware,
-silence means "patch something." Right-click a jack to remove cables. Knobs:
+silence means "patch something." See [Patching](#patching) for the cable gestures. Knobs:
 drag, ⇧ fine, double-click reset. The whole patch (cables + knobs) saves with
 the host project. Module-by-module reference: [`docs/PANEL_SPEC.md`](docs/PANEL_SPEC.md);
 deliberate engineering interpretations of under-documented panel details are
 logged in `gauntlet/LOG.md`.
+
+## Patching
+
+Cables work like VCV Rack (the same model as Serge Animal TKB v2.0.2):
+
+- **Drag from an output** to an input to add a cable. Outputs feed any number of inputs.
+- **Drag from a patched input** to pick up its most recent cable. Drop it on another input
+  to move it, or on empty panel to delete it; dropping it back (or on a jack it can't
+  connect to) leaves it where it was. Repeat to peel stacked cables off newest-first.
+- **⌘-drag** (Ctrl on Windows) **a patched output** to move the output end of its most
+  recent cable; **⌘-drag a patched input** to stack another cable on it. Stacked cables on
+  one input sum, like banana plugs.
+- The ROUTER's bidirectional A0 / A1 / B jacks behave like inputs for these gestures.
+- Output-to-output and input-to-input cables carry no signal, so the panel refuses them.
+- **Right-click a jack** to remove its most recent cable, a specific one (newest listed
+  first), or all of them. **CLEAR** in the header removes every cable but keeps the knobs.
+- Each cable's colour comes from the two jacks it connects, so it never changes when other
+  cables come and go; a picked-up cable keeps its colour while you drag it.
+- Hover a jack for a tooltip naming it and the gestures it supports.
 
 ## Legal
 

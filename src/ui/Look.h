@@ -178,8 +178,8 @@ inline void drawGlyph (juce::Graphics& g, juce::Rectangle<float> r, Glyph gl)
         {
             for (int i = 0; i <= 24; ++i)
             {
-                float x = b.getX() + b.getWidth() * i / 24.0f;
-                float y = b.getCentreY() - std::sin (i / 24.0f * juce::MathConstants<float>::twoPi) * b.getHeight() * 0.42f;
+                float x = b.getX() + b.getWidth() * (float) i / 24.0f;
+                float y = b.getCentreY() - std::sin ((float) i / 24.0f * juce::MathConstants<float>::twoPi) * b.getHeight() * 0.42f;
                 if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
             }
             break;

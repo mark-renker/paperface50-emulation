@@ -99,12 +99,12 @@ inline void buildCVPro (ModuleComp& c, CVPro& m)
     juce::ignoreUnused (m);
     for (int s = 0; s < 2; ++s)
     {
-        float y0 = 0.85f + 2.95f * s;
+        float y0 = 0.85f + 2.95f * (float) s;
         int jb = s * 4, cb = s * 4;
         c.addBox (0.14f, y0 - 0.1f, 2.72f, 2.8f);
         for (int i = 0; i < 3; ++i)
         {
-            float y = y0 + 0.32f + 0.95f * i;
+            float y = y0 + 0.32f + 0.95f * (float) i;
             c.addJack (jb + i, 0.5f, y);
             c.addDiamond (0.5f, y); // diamond marks a processed input
             if (i < 2) // interlocking ribbon between neighbouring diamonds
@@ -127,7 +127,7 @@ inline void buildTWS (ModuleComp& c, TWS& m)
     juce::ignoreUnused (m);
     for (int s = 0; s < 3; ++s)
     {
-        float y0 = 0.85f + 1.98f * s;
+        float y0 = 0.85f + 1.98f * (float) s;
         int jb = s * 5;
         c.addBox (0.14f, y0 - 0.08f, 2.72f, 1.98f); // contiguous sections (ref p13)
         c.addJack (jb + 0, 0.5f, y0 + 0.28f, "~IN", true);
@@ -186,7 +186,7 @@ inline void buildPosSlew (ModuleComp& c, PosSlew& m)
     juce::ignoreUnused (m);
     for (int s = 0; s < 2; ++s)
     {
-        float y0 = 0.85f + 3.06f * s;
+        float y0 = 0.85f + 3.06f * (float) s;
         int jb = s * 8, cb = s * 2;
         c.addBox (0.14f, y0 - 0.1f, 2.72f, 2.95f);
         c.addJack (jb + 0, 0.5f, y0 + 0.28f, "~IN", true);
@@ -212,7 +212,7 @@ inline void buildNegSlew (ModuleComp& c, NegSlew& m)
     juce::ignoreUnused (m);
     for (int s = 0; s < 2; ++s)
     {
-        float y0 = 0.85f + 3.06f * s;
+        float y0 = 0.85f + 3.06f * (float) s;
         int jb = s * 6, cb = s * 2;
         c.addBox (0.14f, y0 - 0.1f, 1.72f, 2.95f);
         c.addJack (jb + 0, 0.5f, y0 + 0.28f, "~IN", true);
@@ -257,7 +257,7 @@ inline void buildGates (ModuleComp& c, DualGates& m)
     juce::ignoreUnused (m);
     for (int s = 0; s < 2; ++s)
     {
-        float y0 = 0.85f + 3.0f * s;
+        float y0 = 0.85f + 3.0f * (float) s;
         int jb = s * 5, cb = s * 2;
         c.addBox (0.14f, y0 - 0.1f, 2.72f, 2.9f);
         c.addJack (jb + 0, 0.5f, y0 + 0.28f);
@@ -285,7 +285,7 @@ inline void buildGateSeq (ModuleComp& c, GateSeq& m)
     // counter-clockwise: 1..4 down the left, 5..8 up the right
     for (int i = 0; i < 4; ++i)
     {
-        float y = 1.1f + i * 0.95f;
+        float y = 1.1f + (float) i * 0.95f;
         c.addJack (i, 0.55f, y);
         c.addLed (i, 0.55f, y + 0.42f);
         int rightStage = 7 - i; // top-right = 8
@@ -311,7 +311,7 @@ inline void buildSeq4 (ModuleComp& c, Seq4& m)
     c.addBox (0.14f, 0.72f, 3.9f, 3.45f);
     for (int i = 0; i < 4; ++i)
     {
-        float x = 0.62f + 0.98f * i;
+        float x = 0.62f + 0.98f * (float) i;
         c.addJack (Seq4::jG1 + i, x, 1.05f);                        // per-stage gate out
         c.addKnob (0 + i, x, 1.85f, false);                          // A row
         c.addKnob (4 + i, x, 2.72f, false);                          // B row
@@ -322,7 +322,7 @@ inline void buildSeq4 (ModuleComp& c, Seq4& m)
     }
     // per-stage column dividers inside the knob grid
     for (int i = 1; i < 4; ++i)
-        c.addLine (0.62f + 0.98f * i - 0.49f, 0.72f, 0.62f + 0.98f * i - 0.49f, 4.17f);
+        c.addLine (0.62f + 0.98f * (float) i - 0.49f, 0.72f, 0.62f + 0.98f * (float) i - 0.49f, 4.17f);
     c.addJack (Seq4::jGate, 4.45f, 1.05f, "GATE");
     c.addJack (Seq4::jA, 4.45f, 1.85f, "A");
     c.addJack (Seq4::jB, 4.45f, 2.72f, "B");
@@ -351,7 +351,7 @@ inline void buildRouter (ModuleComp& c, BiRouter& m)
     juce::ignoreUnused (m);
     for (int s = 0; s < 3; ++s)
     {
-        float y0 = 0.85f + 1.95f * s;
+        float y0 = 0.85f + 1.95f * (float) s;
         int jb = s * 4;
         c.addBox (0.14f, y0 - 0.08f, 1.72f, 1.82f);
         // reference puts the SWITCH/A0 labels above their jacks
@@ -382,7 +382,7 @@ inline void buildPeakTrough (ModuleComp& c, PeakTrough& m)
     c.addJack (PeakTrough::jTrough, 0.5f, 2.05f, "TROUGH");
     for (int i = 0; i < 2; ++i)
     {
-        float y = 3.1f + 0.95f * i;
+        float y = 3.1f + 0.95f * (float) i;
         c.addJack (PeakTrough::jIn1 + i, 0.5f, y);
         c.addDiamond (0.5f, y);
     }

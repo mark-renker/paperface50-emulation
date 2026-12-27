@@ -3,6 +3,7 @@
 #pragma once
 #include "ModulePanels.h"
 #include "../plugin/PluginProcessor.h"
+#include <optional>
 
 namespace pf50ui {
 
@@ -48,6 +49,27 @@ inline void buildIOStrip (ModuleComp& c, pf50::IOStrip& io, float wIn)
     x += 0.75f;
     c.addLed (0, x, y);
     c.addLabel ("SERGE PAPERFACE 50  -  SOFTWARE EMULATION  -  BLACK TIE VENTURES", wIn - 3.4f, y - 0.08f, 6.2f, 0.14f);
+}
+
+// ---- jack tooltips: what the jack is, then the cable gestures for its kind ----
+inline juce::String jackTip (const pf50::Module& m, int j)
+{
+    const auto& jk = m.jacks[(size_t) j];
+   #if JUCE_MAC
+    const juce::String cmd = juce::CharPointer_UTF8 ("\xe2\x8c\x98-drag");  // Cmd-drag
+   #else
+    const juce::String cmd = "Ctrl-drag";
+   #endif
+    const juce::String where = m.id == "io" ? juce::String ("I/O strip") : juce::String (m.title).toLowerCase();
+    const juce::String kind = jk.type == pf50::JackType::Out ? "output"
+                            : jk.type == pf50::JackType::In  ? "input (stacked cables sum)"
+                                                             : "bidirectional jack";
+    const juce::String head = juce::String (jk.name) + ": " + kind + " of the " + where + ".";
+    if (jk.type == pf50::JackType::Out)
+        return head + "\nDrag to patch a new cable (outputs fan out); " + cmd
+                    + " moves its newest cable's output end; right-click for more.";
+    return head + "\nDrag to pick up its newest cable (drop on empty panel to delete); " + cmd
+                + " stacks another; right-click for more.";
 }
 
 // --------------------------------------------------------------------------
@@ -141,7 +163,10 @@ public:
 
         for (auto* mc : mods)
             for (auto* j : mc->jacks)
+            {
                 allJacks.push_back (j);
+                j->setTooltip (jackTip (j->mod, j->jack));
+            }
 
         startTimerHz (30);
         setOpaque (true);
@@ -166,7 +191,7 @@ public:
             g.setColour (juce::Colours::black.withAlpha (0.35f));
             for (float wx : { rr.getX() + 3.0f, rr.getRight() - RAIL_IN * PX + 3.0f })
                 for (int k = 0; k < 3; ++k)
-                    g.drawVerticalLine ((int) (wx + k * 3.7f), rr.getY() + 4, rr.getBottom() - 4);
+                    g.drawVerticalLine ((int) (wx + (float) k * 3.7f), rr.getY() + 4.0f, rr.getBottom() - 4.0f);
             // boat nameplate on the lower rail edge
             g.setColour (juce::Colour (0xff0e0d0f));
             g.fillRect (juce::Rectangle<float> (rr.getX() - 3, rr.getBottom() - 1, rr.getWidth() + 6, 15.0f));
@@ -179,65 +204,151 @@ public:
     void paintOverChildren (juce::Graphics& g) override
     {
         // ---- banana cables ----
-        auto cables = proc.cableSnapshot();
-        int idx = 0;
-        for (auto& c : cables)
+        for (auto& c : proc.cableSnapshot())
         {
             auto* a = findJack (c.modA, c.jackA);
             auto* b = findJack (c.modB, c.jackB);
-            if (a && b) drawCable (g, centreOf (a), centreOf (b), cableColour (idx));
-            ++idx;
+            if (a && b) drawCable (g, centreOf (a), centreOf (b), cableColour (c));
         }
         if (dragSrc != nullptr)
-            drawCable (g, centreOf (dragSrc), dragPos, juce::Colours::white.withAlpha (0.75f));
+            drawCable (g, centreOf (dragSrc), dragPos, dragColour());
     }
 
-    // ---- CableHost ----
-    void jackDragStart (JackW* j) override { dragSrc = j; dragPos = centreOf (j); repaint(); }
+    // ---- CableHost: VCV Rack-style cable gestures (ported from Serge Animal TKB v2.0.2) ----
+    //  drag from an OUTPUT              -> new cable (outputs fan out)
+    //  drag from an occupied INPUT      -> pick up its most recent cable: drop on another
+    //                                      jack to re-patch, on empty panel to delete,
+    //                                      back on itself (or an invalid jack) = restored
+    //  Cmd/Ctrl-drag an occupied OUTPUT -> pick up its most recent cable's output end
+    //  Cmd/Ctrl-drag an occupied INPUT  -> new stacked cable from that input
+    //  right-click                      -> menu: remove most recent / a chosen one / all
+    //  The ROUTER's bidirectional jacks behave as inputs for these gestures.
+    void jackDragStart (JackW* j, const juce::ModifierKeys& keys) override
+    {
+        grabbed.reset(); grabbedFrom = nullptr; grabbedIndex = -1;
+        const bool cmd = keys.isCommandDown(); // Cmd on macOS, Ctrl on Windows (as in VCV Rack)
+        if (actsAsInput (j) != cmd)            // occupied input (plain) or occupied output (Cmd): pick up
+        {
+            const auto cables = proc.cableSnapshot();
+            for (int i = (int) cables.size() - 1; i >= 0; --i)
+            {
+                const auto& c = cables[(size_t) i];
+                if (! touches (c, j)) continue;
+                const bool aIsThis = endIsA (c, j);
+                JackW* anchor = aIsThis ? findJack (c.modB, c.jackB) : findJack (c.modA, c.jackA); // stays plugged in
+                if (anchor != nullptr)
+                {
+                    grabbed = c; grabbedIndex = i; grabbedFrom = j;
+                    proc.removeCable (c);          // detached while held, as in VCV Rack
+                    dragSrc = anchor; dragPos = centreOf (j);
+                    repaint();
+                    return;
+                }
+                break;
+            }
+        }
+        dragSrc = j; dragPos = centreOf (j); // new cable
+        repaint();
+    }
     void jackDragMove (juce::Point<float> screen) override
     {
         dragPos = getLocalPoint (nullptr, screen);
         auto* over = jackAt (dragPos);
-        for (auto* j : allJacks) j->dropTarget = (j == over && j != dragSrc);
+        for (auto* j : allJacks)
+            j->dropTarget = (j == over && dragSrc != nullptr && (j == grabbedFrom || canPatch (dragSrc, j)));
         repaint();
     }
     void jackDragEnd (juce::Point<float> screen) override
     {
         auto pos = getLocalPoint (nullptr, screen);
         auto* dst = jackAt (pos);
-        if (dragSrc && dst && dst != dragSrc)
-            proc.addCable (proc.sys.engine.indexOf (&dragSrc->mod), dragSrc->jack,
-                           proc.sys.engine.indexOf (&dst->mod), dst->jack);
+        if (grabbed)
+        {
+            bool placed = false;
+            if (dst != nullptr && dst != grabbedFrom && canPatch (dragSrc, dst))
+                placed = proc.addCable (modIndex (dragSrc), dragSrc->jack, modIndex (dst), dst->jack); // re-patch
+            if (! placed && dst != nullptr) // back on its own jack, or an invalid / duplicate target
+                proc.restoreCable (*grabbed, grabbedIndex);
+            // dropped on empty panel: the cable stays deleted
+        }
+        else if (dragSrc && dst && canPatch (dragSrc, dst))
+            proc.addCable (modIndex (dragSrc), dragSrc->jack, modIndex (dst), dst->jack);
         for (auto* j : allJacks) j->dropTarget = false;
-        dragSrc = nullptr;
+        dragSrc = nullptr; grabbed.reset(); grabbedFrom = nullptr; grabbedIndex = -1;
         repaint();
     }
     void jackRightClick (JackW* j) override
     {
-        juce::PopupMenu menu;
-        auto cables = proc.cableSnapshot();
-        int mIdx = proc.sys.engine.indexOf (&j->mod);
-        std::vector<pf50::Cable> mine;
-        for (auto& c : cables)
-            if ((c.modA == mIdx && c.jackA == j->jack) || (c.modB == mIdx && c.jackB == j->jack))
-                mine.push_back (c);
+        const auto mine = cablesAtNewestFirst (j);
         if (mine.empty()) return;
+        juce::PopupMenu menu;
+        menu.addItem (998, "Remove most recent cable");
+        menu.addSeparator();
         int id = 1;
         for (auto& c : mine)
         {
-            bool aIsThis = (c.modA == mIdx && c.jackA == j->jack);
+            const bool aIsThis = endIsA (c, j);
             auto& other = aIsThis ? *proc.sys.engine.mods[(size_t) c.modB] : *proc.sys.engine.mods[(size_t) c.modA];
             int oj = aIsThis ? c.jackB : c.jackA;
-            menu.addItem (id++, "Remove → " + juce::String (other.id) + " " + other.jacks[(size_t) oj].name);
+            menu.addItem (id++, juce::String (juce::CharPointer_UTF8 ("Remove \xe2\x86\x92 ")) + juce::String (other.id)
+                                    + " " + other.jacks[(size_t) oj].name);
         }
         menu.addSeparator();
         menu.addItem (999, "Remove all cables here");
-        menu.showMenuAsync (juce::PopupMenu::Options(), [this, mine, mIdx, j] (int result)
+        const int mIdx = modIndex (j);
+        const int jackIdx = j->jack;
+        menu.showMenuAsync (juce::PopupMenu::Options(), [this, mine, mIdx, jackIdx] (int result)
         {
-            if (result == 999) proc.removeCablesAt (mIdx, j->jack);
+            if (result == 999) proc.removeCablesAt (mIdx, jackIdx);
+            else if (result == 998) proc.removeCable (mine.front());
             else if (result > 0 && result <= (int) mine.size()) proc.removeCable (mine[(size_t) result - 1]);
             repaint();
         });
+    }
+
+    // cables on this jack, most recently created first (the engine keeps creation order)
+    std::vector<pf50::Cable> cablesAtNewestFirst (const JackW* j)
+    {
+        std::vector<pf50::Cable> mine;
+        const auto cables = proc.cableSnapshot();
+        for (auto it = cables.rbegin(); it != cables.rend(); ++it)
+            if (touches (*it, j)) mine.push_back (*it);
+        return mine;
+    }
+    // jack under a point in this view's coordinates (with a small grab margin)
+    JackW* jackAt (juce::Point<float> p)
+    {
+        for (auto* j : allJacks)
+        {
+            auto b = getLocalArea (j, j->getLocalBounds().toFloat()).expanded (5.0f);
+            if (b.contains (p)) return j;
+        }
+        return nullptr;
+    }
+    JackW* jackFor (const pf50::Module* m, int jackIdx) const
+    {
+        for (auto* j : allJacks)
+            if (&j->mod == m && j->jack == jackIdx) return j;
+        return nullptr;
+    }
+    // colour of the cable being dragged: a picked-up cable keeps its own colour,
+    // a brand-new one is white until it is dropped
+    juce::Colour dragColour() const
+    {
+        return grabbed ? cableColour (*grabbed) : juce::Colours::white.withAlpha (0.75f);
+    }
+    // Derived from the two endpoints (order-independent), so a cable keeps its
+    // colour when other cables are added or removed, and after save / reload,
+    // without any extra saved state.
+    static juce::Colour cableColour (const pf50::Cable& c)
+    {
+        static const juce::Colour cols[] = {
+            juce::Colour (0xffc0392b), juce::Colour (0xff23211e), juce::Colour (0xff2e5fb7),
+            juce::Colour (0xff2f7d4f), juce::Colour (0xffd9a62e), juce::Colour (0xff77726a) };
+        const auto ea = (uint32_t) (c.modA * 64 + c.jackA), eb = (uint32_t) (c.modB * 64 + c.jackB);
+        uint32_t h = std::min (ea, eb) * 0x9e3779b1u ^ (std::max (ea, eb) + 0x7f4a7c15u) * 0x85ebca77u;
+        h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12;
+        return cols[h % (uint32_t) std::size (cols)];
     }
 
     int logicalW = 980, logicalH = 1200;
@@ -263,21 +374,23 @@ private:
     {
         return getLocalPoint (j, j->getLocalBounds().getCentre().toFloat());
     }
-    JackW* jackAt (juce::Point<float> p)
+    int modIndex (const JackW* j) const { return proc.sys.engine.indexOf (&j->mod); }
+    bool endIsA (const pf50::Cable& c, const JackW* j) const { return c.modA == modIndex (j) && c.jackA == j->jack; }
+    bool touches (const pf50::Cable& c, const JackW* j) const
     {
-        for (auto* j : allJacks)
-        {
-            auto b = getLocalArea (j, j->getLocalBounds().toFloat()).expanded (5.0f);
-            if (b.contains (p)) return j;
-        }
-        return nullptr;
+        const int m = modIndex (j);
+        return (c.modA == m && c.jackA == j->jack) || (c.modB == m && c.jackB == j->jack);
     }
-    static juce::Colour cableColour (int i)
+    static pf50::JackType typeOf (const JackW* j) { return j->mod.jacks[(size_t) j->jack].type; }
+    // inputs and the ROUTER's bidirectional jacks pick up on a plain drag
+    static bool actsAsInput (const JackW* j) { return typeOf (j) != pf50::JackType::Out; }
+    // In-In and Out-Out cables carry no signal in this engine, so the panel
+    // refuses them; bidirectional jacks patch to anything
+    static bool canPatch (const JackW* a, const JackW* b)
     {
-        static const juce::Colour cols[] = {
-            juce::Colour (0xffc0392b), juce::Colour (0xff23211e), juce::Colour (0xff2e5fb7),
-            juce::Colour (0xff2f7d4f), juce::Colour (0xffd9a62e), juce::Colour (0xff77726a) };
-        return cols[i % 6];
+        if (a == nullptr || b == nullptr || a == b) return false;
+        const auto ta = typeOf (a), tb = typeOf (b);
+        return ta == pf50::JackType::Bi || tb == pf50::JackType::Bi || ta != tb;
     }
     static void drawCable (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b, juce::Colour col)
     {
@@ -311,7 +424,10 @@ private:
     juce::StringArray rowNames;
     juce::ComboBox presets;
     juce::TextButton clearBtn;
-    JackW* dragSrc = nullptr;
+    JackW* dragSrc = nullptr;              // for a picked-up cable: the end that stays plugged in
+    std::optional<pf50::Cable> grabbed;    // cable picked up by the current drag
+    int grabbedIndex = -1;                 // its place in the creation order
+    JackW* grabbedFrom = nullptr;          // the jack its moving end came from
     juce::Point<float> dragPos;
     int lastCableVer = -1;
 };
@@ -323,22 +439,25 @@ public:
     explicit PF50Editor (PF50Processor& p) : AudioProcessorEditor (p), view (p)
     {
         addAndMakeVisible (view);
+        tooltips.setColour (juce::TooltipWindow::backgroundColourId, col::cream);
+        tooltips.setColour (juce::TooltipWindow::textColourId,       col::ink);
+        tooltips.setColour (juce::TooltipWindow::outlineColourId,    col::frame);
         float aspect = (float) view.logicalW / (float) view.logicalH;
         setResizable (true, true);
         setResizeLimits (420, (int) (420 / aspect), 2400, (int) (2400 / aspect));
         getConstrainer()->setFixedAspectRatio (aspect);
-        setSize ((int) (view.logicalW * 0.78f), (int) (view.logicalH * 0.78f));
+        setSize ((int) ((float) view.logicalW * 0.78f), (int) ((float) view.logicalH * 0.78f));
     }
     void resized() override
     {
-        float s = juce::jmin ((float) getWidth() / view.logicalW, (float) getHeight() / view.logicalH);
+        float s = juce::jmin ((float) getWidth() / (float) view.logicalW, (float) getHeight() / (float) view.logicalH);
         view.setTransform (juce::AffineTransform::scale (s));
         view.setTopLeftPosition (0, 0);
     }
     void paint (juce::Graphics& g) override { g.fillAll (pf50ui::col::headerBg); }
 
-private:
     PanelView view;
+    juce::TooltipWindow tooltips { this, 700 };
 };
 
 } // namespace pf50ui

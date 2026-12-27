@@ -70,3 +70,23 @@ aumu Pf50 Bktv and aumf Pf5F Bktv (JUCE maps an effect with MIDI input to
 kAudioUnitType_MusicEffect — 'aumf', recorded as informational)
 G5 ✓ installed to ~/Library/Audio/Plug-Ins/{Components,VST3}
 Soft bar ✓ critic verdict YES (R5). GAUNTLET COMPLETE — exit by WIN.
+
+## 2026-12-27 — v1.1.0: VCV Rack-style cable gestures (ported from Serge Animal TKB v2.0.2)
+- Editor-only change; engine and DSP untouched (gauntlet still 73/73).
+- Drag from an output = new cable (fan-out); drag from an occupied input = pick
+  up its most recent cable (drop on a jack = re-patch, on empty panel = delete,
+  back on itself or on an invalid jack = restored at its original place in the
+  creation order); Cmd/Ctrl-drag an occupied output = move its newest cable's
+  output end; Cmd/Ctrl-drag an occupied input = stack a new cable.
+- PF50-specific: the ROUTER's bidirectional jacks act as inputs for gestures;
+  In-In and Out-Out cables (which carry no signal in this engine) are refused
+  by the panel; old sessions containing them still load unchanged.
+- Right-click menu gains "Remove most recent cable" and lists newest first.
+- Cable colours derive from their endpoints (order-independent, mixed hash so
+  fan-outs spread over the palette); a picked-up cable keeps its colour while
+  dragged. No new state: the saved layout is unchanged from v1.0.
+- Jacks gained tooltips (name, kind, gesture hint) with a styled TooltipWindow.
+- New UX suite `pf50_uxtests` (30 checks, incl. TKB U06's gesture checks
+  adapted to PF50). Cast-only cleanup of the pre-existing int->float /
+  deprecated-API warnings in the UI and plugin sources; the remaining
+  -Wsign-conversion warnings are all in the (untouched) engine headers.
