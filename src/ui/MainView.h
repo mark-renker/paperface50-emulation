@@ -48,7 +48,7 @@ inline void buildIOStrip (ModuleComp& c, pf50::IOStrip& io, float wIn)
     c.addKnob (IO::cVolume, x, y, true, false, "VOLUME");
     x += 0.75f;
     c.addLed (0, x, y);
-    c.addLabel ("SERGE PAPERFACE 50  -  SOFTWARE EMULATION  -  BLACK TIE VENTURES", wIn - 3.4f, y - 0.08f, 6.2f, 0.14f);
+    c.addLabel ("SERGE PAPERFACE 50  -  SOFTWARE EMULATION  -  RENKY DENK AUDIO", wIn - 3.4f, y - 0.08f, 6.2f, 0.14f);
 }
 
 // ---- jack tooltips: what the jack is, then the cable gestures for its kind ----

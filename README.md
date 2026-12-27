@@ -30,7 +30,7 @@ Grab the latest files from the **[Releases page](../../releases/latest)**:
 * **Windows** (x64, built by CI when available): download `Paperface50-<version>-Windows-x64.zip`, unzip, copy the
   `.vst3` folders to `C:\Program Files\Common Files\VST3\`.
 
-The plug-ins appear under **Black Tie Ventures › Paperface 50 / Paperface 50 FX**. Nothing sounds until you patch it.
+The plug-ins appear under **Renky Denk Audio › Paperface 50 / Paperface 50 FX**. Nothing sounds until you patch it.
 
 ## Status
 
@@ -141,5 +141,5 @@ actually touch.
 
 Design lineage: Serge Tcherepnin (1972–73) and Random\*Source (50th
 Anniversary redesigns). Emulation: built by Claude (Anthropic) for
-Mark Renker / Black Tie Ventures, August 2026. Gauntlet Loop technique:
+Mark Renker / Renky Denk Audio, August 2026. Gauntlet Loop technique:
 Matt Shumer.
