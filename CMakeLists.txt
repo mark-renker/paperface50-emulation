@@ -47,7 +47,7 @@ endfunction()
 # ---- Instrument -------------------------------------------------------------
 juce_add_plugin(Paperface50
   PRODUCT_NAME "Paperface 50"
-  COMPANY_NAME "Black Tie Ventures"
+  COMPANY_NAME "Renky Denk Audio"
   BUNDLE_ID com.blacktieventures.paperface50
   PLUGIN_MANUFACTURER_CODE Bktv
   PLUGIN_CODE Pf50
@@ -63,7 +63,7 @@ pf50_common(Paperface50)
 # ---- FX variant -------------------------------------------------------------
 juce_add_plugin(Paperface50FX
   PRODUCT_NAME "Paperface 50 FX"
-  COMPANY_NAME "Black Tie Ventures"
+  COMPANY_NAME "Renky Denk Audio"
   BUNDLE_ID com.blacktieventures.paperface50fx
   PLUGIN_MANUFACTURER_CODE Bktv
   PLUGIN_CODE Pf5F
