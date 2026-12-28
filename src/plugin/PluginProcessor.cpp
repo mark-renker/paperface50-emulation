@@ -80,12 +80,34 @@ bool PF50Processor::isBusesLayoutSupported (const BusesLayout& l) const
 
 void PF50Processor::prepareToPlay (double sr, int)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.prepare (sr);
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.prepare (sr);
+    }
+    snapParams = true;
+    updateLatency();
 }
 
-void PF50Processor::applyParams()
+// The DAW audio path can be 0, 1 or more samples long depending on the patch (a cable
+// into a module that is ticked earlier in the sample reads last sample's value). Report
+// the shortest IN -> OUT/BAL OUT route so the host's delay compensation lines it up.
+void PF50Processor::updateLatency()
 {
+    int lat = 0;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        lat = sys.audioLatency();
+    }
+    if (lat != getLatencySamples()) setLatencySamples (lat);
+}
+
+void PF50Processor::applyParams (int blockSamples)
+{
+    // Continuous knobs glide to the host's value across this block (one linear ramp per
+    // block, so automation becomes a continuous line instead of a staircase at the block
+    // rate). Switches and buttons jump. After prepare, a patch load or a state restore,
+    // everything jumps, so a render does not depend on the block size.
+    const bool snap = snapParams.exchange (false);
     size_t i = 0;
     for (auto& m : sys.engine.mods)
         for (auto& c : m->ctls)
@@ -93,7 +115,10 @@ void PF50Processor::applyParams()
             // getRawParameterValue returns the denormalized value: for choice
             // params that is already the index (0..steps-1), which is exactly
             // what the engine's ctls expect.
-            c.v = paramPtrs[i++]->load();
+            const float want = paramPtrs[i++]->load();
+            const float heading = c.ramp > 0 ? c.target : c.v;
+            if (snap || c.steps > 0) sys.engine.setTarget (c, want, 1);
+            else if (want != heading) sys.engine.setTarget (c, want, blockSamples);
         }
     // momentary overrides (panel buttons held with the mouse)
     for (auto& mf : momentaries)
@@ -109,7 +134,7 @@ void PF50Processor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
     const juce::SpinLock::ScopedTryLockType sl (engineLock);
     if (! sl.isLocked()) { buf.clear(); return; }
 
-    applyParams();
+    applyParams (n);
 
     // choice params arrive normalized 0..1 from getRawParameterValue; rescale 3-state
     // (handled in applyParams)
@@ -188,20 +213,30 @@ void PF50Processor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
 // ------------------------------------------------------------- cables -------
 bool PF50Processor::addCable (int mA, int jA, int mB, int jB)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    bool ok = sys.engine.connect (mA, jA, mB, jB);
-    if (ok) ++cableVer;
+    bool ok = false;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        ok = sys.engine.connect (mA, jA, mB, jB);
+        if (ok) ++cableVer;
+    }
+    if (ok) updateLatency();
     return ok;
 }
 void PF50Processor::removeCablesAt (int m, int j)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.engine.disconnectAt (m, j); ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.disconnectAt (m, j); ++cableVer;
+    }
+    updateLatency();
 }
 void PF50Processor::removeCable (const Cable& c)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.engine.removeCable (c); ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.removeCable (c); ++cableVer;
+    }
+    updateLatency();
 }
 bool PF50Processor::restoreCable (const Cable& c, int orderIndex)
 {
@@ -220,8 +255,11 @@ bool PF50Processor::restoreCable (const Cable& c, int orderIndex)
 }
 void PF50Processor::clearAllCables()
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    sys.engine.clearCables(); ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.clearCables(); ++cableVer;
+    }
+    updateLatency();
 }
 std::vector<Cable> PF50Processor::cableSnapshot()
 {
@@ -284,13 +322,17 @@ void PF50Processor::setStateInformation (const void* data, int size)
 {
     auto root = juce::ValueTree::readFromData (data, (size_t) size);
     if (! root.isValid() || ! root.hasType ("PF50")) return;
+    snapParams = true;
     auto params = root.getChildWithName (apvts.state.getType());
     if (params.isValid()) apvts.replaceState (params);
     auto cab = root.getChildWithName ("CABLES");
     if (cab.isValid())
     {
-        const juce::SpinLock::ScopedLockType sl (engineLock);
-        cablesFromTree (cab);
+        {
+            const juce::SpinLock::ScopedLockType sl (engineLock);
+            cablesFromTree (cab);
+        }
+        updateLatency();
     }
 }
 
@@ -312,6 +354,7 @@ void PF50Processor::loadFactoryPatch (int index)
         const juce::SpinLock::ScopedLockType sl (engineLock);
         sys.engine.clearCables();
     }
+    updateLatency();
     // neutral defaults for the master path
     set (s.io, IOStrip::cVolume, 0.8f);
 
@@ -390,6 +433,7 @@ void PF50Processor::loadFactoryPatch (int index)
             for (int st = 0; st < 4; ++st) set (s.seq4a, st, 0.25f + 0.11f * (float) st);
             break;
     }
+    snapParams = true; // a new patch jumps to its settings instead of gliding there
 }
 
 juce::AudioProcessorEditor* PF50Processor::createEditor() { return new PF50Editor (*this); }

@@ -18,6 +18,7 @@ Exit code: 0 = no regression and no new spec failure; 1 = regression or new spec
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import math
 import os
@@ -183,23 +184,87 @@ def analyse_renders(cases: dict) -> dict:
                                  "rms_dbfs": A.db_amp(math.sqrt(np.mean(L ** 2))),
                                  "dc_dbfs": A.db_amp(np.mean(L)), "silent": bool(np.all(L == 0) and np.all(R == 0)),
                                  "over_0dbfs": int(np.sum(np.abs(L) > 1.0) + np.sum(np.abs(R) > 1.0))})
-    # zipper: residual of block-stepped knob vs per-sample knob
+    # waveshaper: wanted harmonics at the base rate vs the same case rendered at 96 kHz
+    # (decimated with the bench's linear-phase FIR), i.e. what oversampling must preserve
+    m["tws_harm"] = []
+    for name, c in sorted(cases.items()):
+        if c["group"] != "tws_alias" or int(round(c["sr"])) != 48000:
+            continue
+        hi = cases.get(name[:-len("48k")] + "96k")
+        if not hi:
+            continue
+        def harm_db(cc):
+            x = cc["data"]["out"]
+            x48 = A.decimate_to_48k(x, cc["sr"])[:48000] if cc["sr"] > 48000 else x[:48000]
+            sp = A.Spectrum(x48, 48000.0)
+            f0 = cc["meta"]["f0"]
+            return np.array([A.db(sp.tone_power(k * f0) / (2.5 ** 2 / 2)) for k in range(1, int(20000 // f0) + 1)])
+        a, b = harm_db(c), harm_db(hi)
+        sel = b > -60.0
+        m["tws_harm"].append({"case": name, "f0": c["meta"]["f0"], "drive": c["meta"]["drive"], "n": int(sel.sum()),
+                              "max_diff_db": float(np.max(np.abs(a[sel] - b[sel]))) if sel.any() else 0.0})
+
+    # zipper: sidebands of a knob swept once per host block, plus the residual against
+    # the per-sample sweep (which also contains the smoother's one-block lag)
     for mod in ("gates", "vcf"):
         ref = cases.get(f"zip_{mod}_b1")
         if not ref:
             continue
+        floor = A.sideband_ratio(ref["data"]["out"].astype(np.float64), 48000.0, 997.0)
         for b in (64, 512):
             c = cases.get(f"zip_{mod}_b{b}")
             if not c:
                 continue
-            d = c["data"]["out"].astype(np.float64) - ref["data"]["out"].astype(np.float64)
-            sp = A.Spectrum(d, 48000.0)
-            hf = float(sp.p[(sp.freqs > 2000) & (sp.freqs < 20000)].sum())
+            x = c["data"]["out"].astype(np.float64)
+            d = x - ref["data"]["out"].astype(np.float64)
             m["zipper"].append({"module": mod, "block": b,
+                                "sideband_db": A.sideband_ratio(x, 48000.0, 997.0),
+                                "sideband_per_sample_db": floor,
                                 "residual_rms_db": A.db_amp(math.sqrt(np.mean(d ** 2)) / 2.5),
-                                "residual_peak_db": A.db_amp(np.max(np.abs(d)) / 2.5),
-                                "residual_hf_db": A.db(hf / (2.5 ** 2 / 2))})
+                                "residual_peak_db": A.db_amp(np.max(np.abs(d)) / 2.5)})
     return m
+
+
+LAGS = (1, -1, 2, -2, 3, -3, 4, -4)
+
+
+def _shift_lag(h: dict, r: dict):
+    """Lag k (|k| <= 4) at which every probe of head equals the reference exactly,
+    head[i] == ref[i + k] over the overlap; k > 0 means head is k samples earlier."""
+    for k in LAGS:
+        ok = True
+        for lbl, x in h["data"].items():
+            y = r["data"].get(lbl)
+            if y is None or len(y) != len(x) or len(x) <= 2 * abs(k):
+                return None
+            a, b = (x[:len(x) - k], y[k:]) if k > 0 else (x[-k:], y[:len(y) + k])
+            if not np.array_equal(a, b):
+                ok = False
+                break
+        if ok:
+            return k
+    return None
+
+
+def _best_lag_residual(h: dict, r: dict):
+    """Smallest peak residual (dB re ref_amp) over lags 0 and LAGS, ignoring the first
+    10% of the capture, where a one-sample change in when a stateful module first sees
+    its input leaves a decaying start transient."""
+    ra = h["meta"].get("ref_amp", 2.5)
+    best = (0, 400.0)
+    for k in (0,) + LAGS:
+        worst = -400.0
+        for lbl, x in h["data"].items():
+            y = r["data"].get(lbl)
+            if y is None or len(y) != len(x):
+                return None, None
+            a, b = (x[:len(x) - k], y[k:]) if k >= 0 else (x[-k:], y[:len(y) + k])
+            skip = len(a) // 10
+            d = a[skip:].astype(np.float64) - b[skip:].astype(np.float64)
+            worst = max(worst, A.db_amp(np.max(np.abs(d)) / ra) if len(d) else -400.0)
+        if worst < best[1]:
+            best = (k, worst)
+    return best
 
 
 def null_test(head: dict, ref: dict, thr_db: float):
@@ -222,9 +287,47 @@ def null_test(head: dict, ref: dict, thr_db: float):
                 worst_peak = max(worst_peak, A.db_amp(np.max(np.abs(d)) / ra))
                 worst_rms = max(worst_rms, A.db_amp(math.sqrt(np.mean(d ** 2)) / ra))
         status = "bit-exact" if exact else ("within" if worst_peak <= thr_db else "MISMATCH")
-        rows.append({"case": name, "status": status, "peak_residual_db": None if exact else worst_peak,
-                     "rms_residual_db": None if exact else worst_rms})
+        lag = _shift_lag(h, r) if status == "MISMATCH" else None
+        row = {"case": name, "status": "shifted" if lag is not None else status,
+               "lag": lag, "peak_residual_db": None if exact else worst_peak,
+               "rms_residual_db": None if exact else worst_rms}
+        if row["status"] == "MISMATCH":
+            row["best_lag"], row["best_lag_residual_db"] = _best_lag_residual(h, r)
+        rows.append(row)
     return rows
+
+
+def load_null_accept(ref: str | None) -> tuple[list, str]:
+    """Declared, intended null changes (bench/null_accept.json). They apply only when the
+    file in the working tree differs from the reference's copy, i.e. when this change
+    declares them; an unchanged declaration from an earlier change accepts nothing."""
+    p = HERE / "null_accept.json"
+    if not p.exists():
+        return [], "none"
+    cur = p.read_text()
+    old = git("show", f"{ref}:bench/null_accept.json", check=False) if ref else None
+    if old and old.strip() == cur.strip():
+        return [], "inactive (unchanged from reference)"
+    return json.loads(cur).get("accept", []), "active"
+
+
+def apply_null_accept(rows: list, accept: list):
+    for row in rows:
+        if row["status"] in ("bit-exact", "within") or row["status"].startswith("missing"):
+            continue
+        for e in accept:
+            if not any(fnmatch.fnmatchcase(row["case"], pat) for pat in e["cases"]):
+                continue
+            if e.get("expect") == "shift":
+                exact = row["status"] == "shifted" and row["lag"] == e.get("lag")
+                near = ("max_residual_db" in e and row.get("best_lag") == e.get("lag")
+                        and row.get("best_lag_residual_db") is not None
+                        and row["best_lag_residual_db"] <= e["max_residual_db"])
+                if exact or near:
+                    row["accepted"] = e["reason"]
+            elif e.get("expect") == "any":
+                row["accepted"] = e["reason"]
+            break
 
 
 def analyse_cpu(paths) -> dict:
@@ -312,6 +415,12 @@ def check_spec(g: Gates, m: dict, cpu: dict | None, plugin: dict | None):
         g.spec(f"factory.{f['patch']}.headroom", f["peak_dbfs"] <= t["factory_max_peak_dbfs"],
                f"peak {fmt(f['peak_dbfs'])} dBFS (limit {t['factory_max_peak_dbfs']})")
         g.spec(f"factory.{f['patch']}.dc", f["dc_dbfs"] <= t["dc_max_db"], f"DC {fmt(f['dc_dbfs'])} dBFS")
+    for h in m.get("tws_harm", []):
+        g.spec(f"tws_harmonics.{int(h['f0'])}.d{int(round(h['drive'] * 100))}", h["max_diff_db"] <= t["tws_harmonic_match_db"],
+               f"{h['n']} harmonics above -60 dB within {h['max_diff_db']:.3f} dB of the 96 kHz render (limit {t['tws_harmonic_match_db']})")
+    for z in m["zipper"]:
+        g.spec(f"zipper.{z['module']}.b{z['block']}", z["sideband_db"] <= t["zipper_sideband_max_db"],
+               f"sidebands {fmt(z['sideband_db'])} dB re the swept tone (limit {t['zipper_sideband_max_db']}; per-sample sweep {fmt(z['sideband_per_sample_db'])})")
     for lat in m["latency"]:
         g.spec(f"latency.{lat['route']}", lat["measured"] == lat["reported"],
                f"measured {lat['measured']} smp, reported {lat['reported']}")
@@ -332,9 +441,15 @@ def check_spec(g: Gates, m: dict, cpu: dict | None, plugin: dict | None):
             for p in pj["patches"]:
                 g.spec(f"plugin.{var}.patch{p['patch']}.block_invariance", p["block_invariance_max_abs"] == 0.0,
                        f"max |diff| across block sizes {p['block_invariance_max_abs']:.3g}")
+            pg = pj.get("param_glide")
+            if pg:
+                ratio = pg["max_step"] / pg["mean_step"] if pg["mean_step"] > 0 else float("inf")
+                g.spec("plugin.fx.param_glide", ratio <= 1.5,
+                       f"knob automated once per {pg['block']}-sample block: largest sample step {ratio:.2f}x the mean step (a staircase is ~{pg['block']}x)")
             for r in pj.get("fx_routes", []):
-                g.spec(f"plugin.fx.latency.{r['route']}", r["measured_latency"] == pj["reported_latency"],
-                       f"measured {r['measured_latency']} smp, getLatencySamples() = {pj['reported_latency']}")
+                rep = r.get("reported_latency", pj["reported_latency"])
+                g.spec(f"plugin.fx.latency.{r['route']}", r["measured_latency"] == rep,
+                       f"measured {r['measured_latency']} smp, getLatencySamples() = {rep}")
 
 
 def metric_index(m: dict) -> dict:
@@ -356,11 +471,14 @@ def metric_index(m: dict) -> dict:
     for d in m["dc"]:
         out[f"dc.{d['case']}.{d['probe']}"] = d["dc_db"]
     for z in m["zipper"]:
-        out[f"zipper.{z['module']}.b{z['block']}.residual_rms_db"] = z["residual_rms_db"]
+        out[f"zipper.{z['module']}.b{z['block']}.sideband_db"] = z["sideband_db"]
     return {k: (None if v is None else float(v)) for k, v in out.items()}
 
 
-def check_regressions(g: Gates, head_idx: dict, ref_idx: dict, label: str, tol_db: float):
+def check_regressions(g: Gates, head_idx: dict, ref_idx: dict, label: str, tol_db: float, floor_db: float = -100.0):
+    """A dB metric regresses when it is more than tol_db worse than the reference and above
+    floor_db: below that, float32 rounding (e.g. a DC mean of a few uV) moves by more than
+    the tolerance whenever an oscillator's start phase changes, and means nothing."""
     worse = []
     for k, hv in head_idx.items():
         rv = ref_idx.get(k)
@@ -369,7 +487,7 @@ def check_regressions(g: Gates, head_idx: dict, ref_idx: dict, label: str, tol_d
         if any(s in k for s in ("cutoff_err_cents",)):
             if abs(hv) > abs(rv) + 0.5:
                 worse.append((k, rv, hv))
-        elif hv > rv + tol_db and hv > -150:
+        elif hv > rv + tol_db and hv > floor_db:
             worse.append((k, rv, hv))
     g.regress(f"metrics.vs.{label}", not worse,
               "no metric worse than tolerance" if not worse else
@@ -486,12 +604,19 @@ def write_report(path: Path, ctx: dict) -> None:
         L.append("## Null test vs reference\n")
         L.append(f"{sum(r['status']=='bit-exact' for r in nr)}/{len(nr)} cases bit-exact; "
                  f"{sum(r['status']=='within' for r in nr)} within {ctx['null_thr']} dB; "
-                 f"{sum(r['status']=='MISMATCH' for r in nr)} mismatched.\n")
+                 f"{sum(r['status']=='shifted' for r in nr)} bit-exact after a pure time shift; "
+                 f"{sum(r['status']=='MISMATCH' for r in nr)} mismatched; "
+                 f"{sum('accepted' in r for r in nr)} of the changes declared in `bench/null_accept.json`.\n")
         bad = [r for r in nr if r["status"] not in ("bit-exact",)]
         if bad:
-            L.append("| case | status | peak residual (dB re ref) | rms residual |\n|---|---|---|---|")
-            for r in bad[:40]:
-                L.append(f"| {r['case']} | {r['status']} | {fmt(r.get('peak_residual_db'))} | {fmt(r.get('rms_residual_db'))} |")
+            L.append("| case | status | peak residual (dB re ref) | rms residual | declared |\n|---|---|---|---|---|")
+            for r in bad[:150]:
+                st = r["status"] + (f" (head {abs(r['lag'])} smp {'earlier' if r['lag'] > 0 else 'later'})" if r.get("lag") else "")
+                if r.get("best_lag_residual_db") is not None:
+                    st += f"; at lag {r['best_lag']:+d}: {fmt(r['best_lag_residual_db'])} dB after the first 10%"
+                L.append(f"| {r['case']} | {st} | {fmt(r.get('peak_residual_db'))} | {fmt(r.get('rms_residual_db'))} | {'yes' if 'accepted' in r else 'no'} |")
+            if len(bad) > 150:
+                L.append(f"| … {len(bad) - 150} more in metrics.json | | | | |")
             L.append("")
 
     L.append("## Aliasing\n")
@@ -546,9 +671,12 @@ def write_report(path: Path, ctx: dict) -> None:
     L.append("\n| latency route (engine) | measured | reported | peak gain dB |\n|---|---|---|---|")
     for lat in m["latency"]:
         L.append(f"| {lat['route']} | {lat['measured']} | {lat['reported']} | {lat['peak_gain_db']:+.2f} |")
-    L.append("\n| knob stepped per block | block | residual rms (dB) | residual peak | residual 2–20 kHz |\n|---|---|---|---|---|")
+    L.append("\nKnob swept over 1 s, updated once per host block as `processBlock` does; 997 Hz tone through it. "
+             "Sidebands = power more than 40 Hz from every harmonic, re the power near them (the per-sample sweep is the floor). "
+             "The residual against the per-sample sweep includes any smoothing lag, so it is shown but not gated.")
+    L.append("\n| knob, per-block updates | block | sidebands (dB) | per-sample floor | residual rms (dB) | residual peak |\n|---|---|---|---|---|---|")
     for z in m["zipper"]:
-        L.append(f"| {z['module']} | {z['block']} | {fmt(z['residual_rms_db'])} | {fmt(z['residual_peak_db'])} | {fmt(z['residual_hf_db'])} |")
+        L.append(f"| {z['module']} | {z['block']} | {fmt(z['sideband_db'])} | {fmt(z['sideband_per_sample_db'])} | {fmt(z['residual_rms_db'])} | {fmt(z['residual_peak_db'])} |")
     L.append("\n| factory patch (engine mirror) | peak dBFS | rms dBFS | DC dBFS | silent | samples > 0 dBFS |\n|---|---|---|---|---|---|")
     for f in m["factory"]:
         L.append(f"| {f['patch']} | {fmt(f['peak_dbfs'])} | {fmt(f['rms_dbfs'])} | {fmt(f['dc_dbfs'])} | {f['silent']} | {f['over_0dbfs']} |")
@@ -583,7 +711,7 @@ def write_report(path: Path, ctx: dict) -> None:
                 L.append(f"  - patch {p['patch']}: block-size invariance max |diff| {p['block_invariance_max_abs']:.3g}; {tail}"
                          + (f"; peak over the last second {fmt(fl)} dBFS" if fl is not None else ""))
             for r in pj.get("fx_routes", []):
-                L.append(f"  - FX route `{r['route']}`: measured latency {r['measured_latency']} smp, peak {A.db_amp(r['peak']/0.25):+.2f} dB")
+                L.append(f"  - FX route `{r['route']}`: measured latency {r['measured_latency']} smp, reported {r.get('reported_latency', pj['reported_latency'])} smp, peak {A.db_amp(r['peak']/0.25):+.2f} dB")
         if ctx.get("mirror_null"):
             L.append("\nEngine-mirror vs real plugin factory renders: " + ", ".join(
                 f"patch {k}: {v}" for k, v in ctx["mirror_null"].items()) + "\n")
@@ -693,12 +821,19 @@ def main() -> int:
     if ref_bin:
         ref_cases = load_manifest(out / "ref")
         null_rows = null_test(head_cases, ref_cases, thresholds["regression"]["null_peak_db"])
-        mism = [r for r in null_rows if r["status"] not in ("bit-exact", "within")]
+        accept, accept_state = load_null_accept(ref)
+        apply_null_accept(null_rows, accept)
+        changed = [r for r in null_rows if r["status"] not in ("bit-exact", "within")]
+        mism = [r for r in changed if "accepted" not in r]
+        shifted = sum(r["status"] == "shifted" for r in changed)
         g.regress("null.vs_reference", not mism,
-                  f"{len(null_rows) - len(mism)}/{len(null_rows)} cases null" + (f"; mismatched: {', '.join(r['case'] for r in mism[:6])}" if mism else ""),
+                  f"{len(null_rows) - len(changed)}/{len(null_rows)} cases null; {len(changed) - len(mism)} declared changes accepted"
+                  f" ({shifted} pure time shifts; declarations {accept_state})"
+                  + (f"; undeclared mismatches: {', '.join(r['case'] for r in mism[:6])}" if mism else ""),
                   warn_only=args.accept_null)
         ref_m = analyse_renders(ref_cases)
-        check_regressions(g, head_idx, metric_index(ref_m), "reference", thresholds["regression"]["metric_tol_db"])
+        check_regressions(g, head_idx, metric_index(ref_m), "reference", thresholds["regression"]["metric_tol_db"],
+                          thresholds["regression"].get("metric_floor_db", -100.0))
         ref_desc = git("log", "-1", "--format=%h %s", ref, check=False) or ref
         if cpu:
             cpu_ref_delta = {}
@@ -714,7 +849,8 @@ def main() -> int:
         base = HERE / "baseline" / "metrics.json"
         if base.exists() and not args.update_baseline and not args.quick:
             check_regressions(g, head_idx, json.loads(base.read_text())["index"], "committed-baseline",
-                              thresholds["regression"]["metric_tol_db"])
+                              thresholds["regression"]["metric_tol_db"],
+                          thresholds["regression"].get("metric_floor_db", -100.0))
 
     mirror_null = {}
     if plugin.get("instrument"):

@@ -221,6 +221,7 @@ public:
         addCtl ("GAIN", 0.75f); addCtl ("MODE", 1.0f, 3);
         leds.resize (2);
     }
+    int sectionOf (int j) const override { return j / 5; }
     void tick() override
     {
         for (int s = 0; s < 2; ++s)
@@ -460,7 +461,11 @@ public:
         addCtl ("VOLUME", 0.8f);
         leds.resize (1);
     }
-    void tick() override
+    // Host-side outputs are written in the engine's input phase, before any module
+    // ticks, so a patch IN -> module -> OUT has no structural delay.
+    bool hasInputPhase() const override { return true; }
+    bool isInputPhaseJack (int j) const override { return j <= jAudioR; }
+    void tickInputs() override
     {
         jacks[jPitch].value = pitchV;
         jacks[jGate].value  = gateV;
@@ -468,6 +473,9 @@ public:
         jacks[jClk].value   = clkV;
         jacks[jAudioL].value = audioL;
         jacks[jAudioR].value = audioR;
+    }
+    void tick() override
+    {
         float vol = ctls[cVolume].v;
         outL = std::tanh (in (jMainL) * vol / 3.0f) * 3.0f / kAudio; // soft-limited, ±1 nominal
         outR = connected (jMainR) ? std::tanh (in (jMainR) * vol / 3.0f) * 3.0f / kAudio : outL;

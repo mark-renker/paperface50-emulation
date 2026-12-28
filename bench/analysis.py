@@ -131,6 +131,21 @@ def harmonic_analysis(x, sr, f0, *, ref_amp=1.0, estimate_f0=True, band=BAND):
     }
 
 
+def sideband_ratio(x, sr, f0, guard_hz=40.0, band=BAND):
+    """Power more than guard_hz away from every harmonic of f0, relative to the power
+    within guard_hz of them, in [20 Hz, 20 kHz]. A knob that steps once per host block
+    puts sidebands at multiples of the block rate (93.75 Hz at 512 samples, 48 kHz);
+    a knob that moves smoothly keeps its modulation within a few Hz of each harmonic."""
+    sp = Spectrum(x, sr)
+    inband = sp.band_mask(*band)
+    near = np.zeros_like(inband)
+    k = 1
+    while k * f0 <= band[1]:
+        near |= np.abs(sp.freqs - k * f0) <= guard_hz
+        k += 1
+    return db(float(sp.p[inband & ~near].sum()) / max(float(sp.p[inband & near].sum()), FLOOR))
+
+
 def tone_amp(x, sr, f):
     sp = Spectrum(x, sr)
     return math.sqrt(2 * sp.tone_power(f))
