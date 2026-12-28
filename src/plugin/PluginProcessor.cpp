@@ -115,13 +115,12 @@ void PF50Processor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
     // (handled in applyParams)
 
     // host clock → 16th-note pulses on the CLK jack
-    double bpm = 120.0; bool playing = false; double ppq = 0;
+    double bpm = 120.0; bool playing = false;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
         {
             if (pos->getBpm()) bpm = *pos->getBpm();
             playing = pos->getIsPlaying();
-            if (pos->getPpqPosition()) ppq = *pos->getPpqPosition();
         }
     const double sr = getSampleRate();
     const double sixteenthHz = bpm / 60.0 * 4.0;
@@ -158,7 +157,7 @@ void PF50Processor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
             ++midiIt;
         }
         io->gateV = notesDown.size() > 0 ? kCV : 0.0f;
-        io->pitchV = heldNote >= 0 ? (heldNote - 36) / 12.0f : 0.0f;
+        io->pitchV = heldNote >= 0 ? (float) (heldNote - 36) / 12.0f : 0.0f;
         io->velV = heldVel * kCV;
 
         if (playing)
@@ -203,6 +202,21 @@ void PF50Processor::removeCable (const Cable& c)
 {
     const juce::SpinLock::ScopedLockType sl (engineLock);
     sys.engine.removeCable (c); ++cableVer;
+}
+bool PF50Processor::restoreCable (const Cable& c, int orderIndex)
+{
+    const juce::SpinLock::ScopedLockType sl (engineLock);
+    auto& e = sys.engine;
+    if (c.modA < 0 || c.modB < 0 || c.modA >= (int) e.mods.size() || c.modB >= (int) e.mods.size()) return false;
+    if (c.jackA < 0 || c.jackB < 0 || c.jackA >= (int) e.mods[(size_t) c.modA]->jacks.size()
+                                   || c.jackB >= (int) e.mods[(size_t) c.modB]->jacks.size()) return false;
+    if (c.modA == c.modB && c.jackA == c.jackB) return false;
+    if (std::find (e.cables.begin(), e.cables.end(), c) != e.cables.end()) return false;
+    const auto pos = (size_t) juce::jlimit (0, (int) e.cables.size(), orderIndex);
+    e.cables.insert (e.cables.begin() + (std::ptrdiff_t) pos, c);
+    e.rebuild();
+    ++cableVer;
+    return true;
 }
 void PF50Processor::clearAllCables()
 {
@@ -373,7 +387,7 @@ void PF50Processor::loadFactoryPatch (int index)
             set (s.env, EnvGen::cRise, 0.03f); set (s.env, EnvGen::cFall, 0.4f);
             set (s.gates, DualGates::cMode0, 1.0f); set (s.gates, DualGates::cGain0, 0.85f);
             // a little melody
-            for (int st = 0; st < 4; ++st) set (s.seq4a, st, 0.25f + 0.11f * st);
+            for (int st = 0; st < 4; ++st) set (s.seq4a, st, 0.25f + 0.11f * (float) st);
             break;
     }
 }

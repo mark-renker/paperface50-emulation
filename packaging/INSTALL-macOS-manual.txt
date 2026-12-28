@@ -7,4 +7,4 @@ Paperface 50 - manual macOS install (if you prefer not to use the .pkg)
       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Paperface 50.component" \
           ~/Library/Audio/Plug-Ins/Components/"Paperface 50 FX.component" \
           ~/Library/Audio/Plug-Ins/VST3/"Paperface 50.vst3" ~/Library/Audio/Plug-Ins/VST3/"Paperface 50 FX.vst3"
-5. Rescan plug-ins in your DAW. They appear under "Black Tie Ventures".
+5. Rescan plug-ins in your DAW. They appear under "Renky Denk Audio".

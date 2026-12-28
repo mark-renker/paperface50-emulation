@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SergePaperface50 VERSION 1.0.1)
+project(SergePaperface50 VERSION 1.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +47,7 @@ endfunction()
 # ---- Instrument -------------------------------------------------------------
 juce_add_plugin(Paperface50
   PRODUCT_NAME "Paperface 50"
-  COMPANY_NAME "Black Tie Ventures"
+  COMPANY_NAME "Renky Denk Audio"
   BUNDLE_ID com.blacktieventures.paperface50
   PLUGIN_MANUFACTURER_CODE Bktv
   PLUGIN_CODE Pf50
@@ -63,7 +63,7 @@ pf50_common(Paperface50)
 # ---- FX variant -------------------------------------------------------------
 juce_add_plugin(Paperface50FX
   PRODUCT_NAME "Paperface 50 FX"
-  COMPANY_NAME "Black Tie Ventures"
+  COMPANY_NAME "Renky Denk Audio"
   BUNDLE_ID com.blacktieventures.paperface50fx
   PLUGIN_MANUFACTURER_CODE Bktv
   PLUGIN_CODE Pf5F
@@ -87,8 +87,16 @@ target_compile_definitions(pf50_snapshot PRIVATE PF50_FX=0 JUCE_MODAL_LOOPS_PERM
 pf50_common(pf50_snapshot)
 target_link_libraries(pf50_snapshot PRIVATE juce::juce_gui_extra)
 
+# ---- UX suite (editor cable gestures, tooltips, state compatibility) ---------
+juce_add_console_app(pf50_uxtests PRODUCT_NAME "pf50_uxtests")
+target_sources(pf50_uxtests PRIVATE tests/UxTests.cpp src/plugin/PluginProcessor.cpp)
+target_compile_definitions(pf50_uxtests PRIVATE PF50_FX=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+pf50_common(pf50_uxtests)
+target_link_libraries(pf50_uxtests PRIVATE juce::juce_gui_extra)
+
 enable_testing()
 add_test(NAME gauntlet COMMAND pf50_gauntlet)
+add_test(NAME uxtests COMMAND pf50_uxtests)
 
 # ---- Measurement bench (bench/README.md) -------------------------------------
 # Engine-level renderer: no JUCE; bench/run_bench.py also compiles it directly so it

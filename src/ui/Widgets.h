@@ -12,13 +12,13 @@ class JackW;
 struct CableHost
 {
     virtual ~CableHost() = default;
-    virtual void jackDragStart (JackW*) = 0;
+    virtual void jackDragStart (JackW*, const juce::ModifierKeys&) = 0;
     virtual void jackDragMove (juce::Point<float> screen) = 0;
     virtual void jackDragEnd (juce::Point<float> screen) = 0;
     virtual void jackRightClick (JackW*) = 0;
 };
 
-class JackW : public juce::Component
+class JackW : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     JackW (pf50::Module& m, int jackIdx, CableHost*& h) : mod (m), jack (jackIdx), host (h)
@@ -34,7 +34,7 @@ public:
     {
         if (! host) return;
         if (e.mods.isPopupMenu()) host->jackRightClick (this);
-        else host->jackDragStart (this);
+        else host->jackDragStart (this, e.mods);
     }
     void mouseDrag (const juce::MouseEvent& e) override { if (host && ! e.mods.isPopupMenu()) host->jackDragMove (e.getScreenPosition().toFloat()); }
     void mouseUp   (const juce::MouseEvent& e) override { if (host && ! e.mods.isPopupMenu()) host->jackDragEnd (e.getScreenPosition().toFloat()); }
@@ -56,7 +56,7 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override
     {
         float sens = e.mods.isShiftDown() ? 1200.0f : 240.0f;
-        att.setValueAsPartOfGesture (juce::jlimit (0.0f, 1.0f, startVal - e.getDistanceFromDragStartY() / sens));
+        att.setValueAsPartOfGesture (juce::jlimit (0.0f, 1.0f, startVal - (float) e.getDistanceFromDragStartY() / sens));
     }
     void mouseUp (const juce::MouseEvent&) override { att.endGesture(); }
     void mouseDoubleClick (const juce::MouseEvent&) override { att.setValueAsCompleteGesture (defaultVal); }
@@ -258,7 +258,7 @@ public:
             if (t.boxed)
             {
                 g.setColour (col::boxLine);
-                auto tw = juce::jmax (24.0f, panelFont (t.h * PX).getStringWidthFloat (t.text) + 8.0f);
+                auto tw = juce::jmax (24.0f, juce::GlyphArrangement::getStringWidth (panelFont (t.h * PX), t.text) + 8.0f);
                 g.drawRect (juce::Rectangle<float> (tw, rr.getHeight()).withCentre (rr.getCentre()), 0.9f);
             }
         }
