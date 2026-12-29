@@ -44,6 +44,30 @@ public:
     void loadFactoryPatch (int index); // 0..n
     static juce::StringArray factoryPatchNames();
 
+    // ---- user presets: .pf50preset JSON files, src/engine/PatchFile.h ----
+    // Full patch (every param + cables, never the window). Default folder:
+    // ~/Music/Renky Denk Audio/Paperface 50/Presets (created on first save), shared
+    // by the instrument and FX versions. Message-thread calls.
+    static juce::File defaultUserPresetFolder();
+    juce::File getUserPresetFolder() const { return userPresetFolder; }
+    void setUserPresetFolder (const juce::File& f) { userPresetFolder = f; } // tests
+    juce::Array<juce::File> userPresetFiles() const;            // sorted by name
+    juce::File userPresetFileFor (const juce::String& name) const;
+    bool saveUserPreset (const juce::File& file, const juce::String& name, juce::String& error);
+    // all-or-nothing: a bad / foreign / newer file changes nothing and returns false
+    bool loadUserPreset (const juce::File& file, juce::String& error);
+
+    // what the header shows: the factory patch (index >= 0) or user preset last
+    // loaded or saved, and whether the panel has been changed since
+    struct PresetLabel { int factory = 0; juce::String user; };
+    PresetLabel getPresetLabel() const;
+    void clearUserPresetName();              // its file was deleted
+    bool isPresetModified();
+
+    // editor window: panel zoom, saved with the session
+    float getEditorZoom() const noexcept { return editorZoom.load(); }   // 0 = never opened
+    void  setEditorZoom (float z) noexcept { editorZoom.store (z); }
+
     // momentary panel buttons (UI thread → audio thread)
     void setMomentary (pf50::Module* m, int ctlIdx, bool down);
 
@@ -64,7 +88,18 @@ private:
     struct MomentaryFlag { pf50::Module* mod; int ctl; std::atomic<bool> down { false }; };
     std::vector<std::unique_ptr<MomentaryFlag>> momentaries;
 
+    void resetAllParams();
+    std::vector<float> currentValues() const;
+    void markPreset (int factory, const juce::String& user, bool modified = false);
+
     std::atomic<int> cableVer { 0 };
+    std::atomic<float> editorZoom { 0.0f };
+    juce::File userPresetFolder { defaultUserPresetFolder() };
+    mutable juce::CriticalSection presetLock; // guards the four fields below
+    PresetLabel presetLabel;
+    std::vector<float> presetValues;          // the panel as last loaded / saved
+    std::vector<pf50::Cable> presetCables;
+    bool presetWasModified = false;           // restored from a session saved that way
     std::atomic<bool> snapParams { true };
     int heldNote = -1; float heldVel = 0;
     juce::SortedSet<int> notesDown;

@@ -1,7 +1,12 @@
 #include "PluginProcessor.h"
 #include "../ui/MainView.h"
+#include "../engine/PatchFile.h"
 
 using namespace pf50;
+
+#ifndef PF50_VERSION_STRING
+ #define PF50_VERSION_STRING "dev"
+#endif
 
 juce::String PF50Processor::paramID (const Module& m, int c)
 {
@@ -313,6 +318,13 @@ void PF50Processor::cablesFromTree (const juce::ValueTree& t)
 void PF50Processor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::ValueTree root ("PF50");
+    if (editorZoom.load() > 0.0f) root.setProperty ("editorZoom", (double) editorZoom.load(), nullptr);
+    {
+        const auto label = getPresetLabel();
+        root.setProperty ("factoryPatch", label.factory, nullptr);
+        root.setProperty ("userPreset", label.user, nullptr);
+        root.setProperty ("presetModified", isPresetModified(), nullptr);
+    }
     root.appendChild (apvts.copyState(), nullptr);
     {
         const juce::SpinLock::ScopedLockType sl (engineLock);
@@ -337,6 +349,11 @@ void PF50Processor::setStateInformation (const void* data, int size)
         }
         updateLatency();
     }
+    if (root.hasProperty ("editorZoom"))
+        editorZoom.store ((float) (double) root.getProperty ("editorZoom"));
+    // sessions from v1.2 and earlier don't say which patch they came from
+    markPreset ((int) root.getProperty ("factoryPatch", -1), root.getProperty ("userPreset", juce::String()).toString(),
+                (bool) root.getProperty ("presetModified", false));
 }
 
 // ------------------------------------------------------- factory patches ----
@@ -358,6 +375,7 @@ void PF50Processor::loadFactoryPatch (int index)
         sys.engine.clearCables();
     }
     updateLatency();
+    resetAllParams(); // a patch is the whole panel: nothing carries over from the last one
     // neutral defaults for the master path
     set (s.io, IOStrip::cVolume, 0.8f);
 
@@ -437,6 +455,123 @@ void PF50Processor::loadFactoryPatch (int index)
             break;
     }
     snapParams = true; // a new patch jumps to its settings instead of gliding there
+    markPreset (juce::jlimit (0, factoryPatchNames().size() - 1, index), {});
+}
+
+// ---------------------------------------------------------- user presets ----
+void PF50Processor::resetAllParams()
+{
+    for (auto* p : getParameters())
+        if (p->getValue() != p->getDefaultValue()) p->setValueNotifyingHost (p->getDefaultValue());
+}
+std::vector<float> PF50Processor::currentValues() const
+{
+    std::vector<float> v;
+    v.reserve (paramPtrs.size());
+    for (auto* p : paramPtrs) v.push_back (p->load());
+    return v;
+}
+void PF50Processor::markPreset (int factory, const juce::String& user, bool modified)
+{
+    auto values = currentValues();
+    auto cables = cableSnapshot();
+    const juce::ScopedLock sl (presetLock);
+    presetLabel = { user.isEmpty() ? factory : -1, user };
+    presetValues = std::move (values);
+    presetCables = std::move (cables);
+    presetWasModified = modified;
+}
+PF50Processor::PresetLabel PF50Processor::getPresetLabel() const
+{
+    const juce::ScopedLock sl (presetLock);
+    return presetLabel;
+}
+void PF50Processor::clearUserPresetName()
+{
+    const juce::ScopedLock sl (presetLock);
+    presetLabel = { -1, {} };
+}
+bool PF50Processor::isPresetModified()
+{
+    const auto values = currentValues();
+    const auto cables = cableSnapshot();
+    const juce::ScopedLock sl (presetLock);
+    if (presetWasModified) return true;
+    if (presetValues.empty()) return ! cables.empty(); // nothing loaded yet
+    if (values.size() != presetValues.size() || ! (cables == presetCables)) return true;
+    for (size_t i = 0; i < values.size(); ++i)
+        if (std::abs (values[i] - presetValues[i]) > 1.0e-5f) return true;
+    return false;
+}
+
+juce::File PF50Processor::defaultUserPresetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+               .getChildFile ("Renky Denk Audio").getChildFile ("Paperface 50").getChildFile ("Presets");
+}
+juce::Array<juce::File> PF50Processor::userPresetFiles() const
+{
+    auto files = userPresetFolder.findChildFiles (juce::File::findFiles, false,
+                                                  juce::String ("*") + patchfile::kExtension);
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+               { return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) < 0; });
+    return files;
+}
+juce::File PF50Processor::userPresetFileFor (const juce::String& name) const
+{
+    auto base = juce::File::createLegalFileName (name.trim()).trim();
+    if (base.isEmpty()) base = "Untitled";
+    return userPresetFolder.getChildFile (base + patchfile::kExtension);
+}
+bool PF50Processor::saveUserPreset (const juce::File& file, const juce::String& name, juce::String& error)
+{
+    const auto text = patchfile::encode (sys.engine, currentValues(), cableSnapshot(), name.toStdString(),
+                                         std::string ("Paperface 50 ") + PF50_VERSION_STRING);
+    if (! file.getParentDirectory().createDirectory())
+    {
+        error = "could not create the folder " + file.getParentDirectory().getFullPathName();
+        return false;
+    }
+    if (! file.replaceWithText (juce::String::fromUTF8 (text.c_str()), false, false, "\n"))
+    {
+        error = "could not write " + file.getFullPathName();
+        return false;
+    }
+    markPreset (-1, file.getFileNameWithoutExtension());
+    return true;
+}
+bool PF50Processor::loadUserPreset (const juce::File& file, juce::String& error)
+{
+    if (! file.existsAsFile()) { error = "file not found"; return false; }
+    if (file.getSize() > (juce::int64) patchfile::kMaxFileBytes) { error = "file is too large to be a preset"; return false; }
+    juce::MemoryBlock mb;
+    if (! file.loadFileAsData (mb)) { error = "could not read the file"; return false; }
+
+    patchfile::Patch patch;
+    std::string err;
+    if (! patchfile::decode (sys.engine, std::string (static_cast<const char*> (mb.getData()), mb.getSize()), patch, err))
+    {
+        error = juce::String::fromUTF8 (err.c_str());
+        return false;
+    }
+
+    // fully validated: params (host-notified), then every cable at once
+    size_t i = 0;
+    for (auto& m : sys.engine.mods)
+        for (int c = 0; c < (int) m->ctls.size(); ++c, ++i)
+            if (auto* p = apvts.getParameter (paramID (*m, c)))
+                p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, p->convertTo0to1 (patch.ctls[i])));
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        sys.engine.cables = patch.cables;
+        sys.engine.rebuild();
+        ++cableVer;
+    }
+    updateLatency();
+    snapParams = true;
+    // the file name is the preset's identity, so a renamed file shows its new name
+    markPreset (-1, file.getFileNameWithoutExtension());
+    return true;
 }
 
 juce::AudioProcessorEditor* PF50Processor::createEditor() { return new PF50Editor (*this); }

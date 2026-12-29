@@ -29,6 +29,11 @@ public:
     {
         bool hl = isMouseOverOrDragging() || dropTarget;
         drawJack (g, getLocalBounds().toFloat().reduced (2.0f), mod.jacks[(size_t) jack].color, hl);
+        if (mod.id == "io" && ! hl) // dark strip: a light rim keeps the black jacks visible
+        {
+            g.setColour (col::ioInk.withAlpha (0.55f));
+            g.drawEllipse (getLocalBounds().toFloat().reduced (2.0f), 1.0f);
+        }
     }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -43,13 +48,23 @@ public:
     bool dropTarget = false;
 };
 
-class KnobW : public juce::Component
+class KnobW : public juce::Component, public juce::TooltipClient
 {
 public:
-    KnobW (juce::RangedAudioParameter& p, bool isBig) : big (isBig),
+    KnobW (juce::RangedAudioParameter& p, bool isBig, const juce::String& nameForTip) : big (isBig), tipName (nameForTip),
         att (p, [this] (float v) { val = v; repaint(); })
     {
         att.sendInitialUpdate();
+    }
+    juce::String getTooltip() override
+    {
+       #if JUCE_MAC
+        const juce::String fine = "Option-scroll";
+       #else
+        const juce::String fine = "Alt-scroll";
+       #endif
+        return tipName + ": " + juce::String (juce::roundToInt (val * 100.0f)) + " %\nDrag up or down (Shift = fine), "
+             + fine + " to nudge, double-click to reset.";
     }
     void paint (juce::Graphics& g) override { drawKnob (g, getLocalBounds().toFloat().reduced (1.0f), val, big); }
     void mouseDown (const juce::MouseEvent&) override { att.beginGesture(); startVal = val; }
@@ -60,12 +75,16 @@ public:
     }
     void mouseUp (const juce::MouseEvent&) override { att.endGesture(); }
     void mouseDoubleClick (const juce::MouseEvent&) override { att.setValueAsCompleteGesture (defaultVal); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    // plain wheel / trackpad scroll moves the panel (as in Serge Animal TKB);
+    // Option(Alt)+wheel nudges the knob
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        if (! e.mods.isAltDown()) { juce::Component::mouseWheelMove (e, w); return; }
         att.setValueAsCompleteGesture (juce::jlimit (0.0f, 1.0f, val + (float) w.deltaY * 0.08f));
     }
     float defaultVal = 0.5f;
     bool big; float val = 0, startVal = 0;
+    juce::String tipName;
     juce::ParameterAttachment att;
 };
 
@@ -114,8 +133,8 @@ public:
 class ModuleComp : public juce::Component
 {
 public:
-    ModuleComp (pf50::Module& m, float widthInches, CableHost*& hostRef, PF50Processor& p)
-        : mod (m), wIn (widthInches), host (hostRef), proc (p)
+    ModuleComp (pf50::Module& m, float widthInches, CableHost*& hostRef, PF50Processor& p, float spread = 1.0f)
+        : mod (m), wIn (widthInches * spread), xK (spread), host (hostRef), proc (p)
     {
         setSize ((int) (wIn * PX), (int) (MOD_H * PX));
     }
@@ -128,6 +147,9 @@ public:
     std::vector<juce::Line<float>> lines;           // connector graphics
     bool darkFace = false;
 
+    float tx (float x) const { return x * xK; }
+    static constexpr float kMinLabelIn = 0.165f; // smallest label height (inches): legible at 100 % zoom
+
     static juce::Rectangle<float> sq (float x, float y, float r) { return { x - r, y - r, 2 * r, 2 * r }; }
     juce::Rectangle<int> pxr (juce::Rectangle<float> inches) const
     {
@@ -136,19 +158,21 @@ public:
 
     JackW* addJack (int jackIdx, float x, float y, const juce::String& label = {}, bool small = false)
     {
+        x = tx (x);
         auto* j = new JackW (mod, jackIdx, host);
         jacks.add (j);
         addAndMakeVisible (j);
         float r = small ? 0.125f : 0.165f;
         j->setBounds (pxr (sq (x, y, r + 0.05f)));
         if (label.isNotEmpty())
-            labels.push_back ({ label, { x - 0.55f, y + r + 0.05f, 1.1f, 0.17f }, 0.145f, false });
+            labels.push_back ({ label, { x - 0.55f, y + r + 0.05f, 1.1f, 0.185f }, kMinLabelIn, false });
         return j;
     }
     KnobW* addKnob (int ctlIdx, float x, float y, bool big, bool withScale = false, const juce::String& label = {})
     {
         auto& pid = ctlParam (ctlIdx);
-        auto* k = new KnobW (pid, big);
+        x = tx (x);
+        auto* k = new KnobW (pid, big, tipFor (ctlIdx));
         k->defaultVal = mod.ctls[(size_t) ctlIdx].def;
         knobs.add (k);
         addAndMakeVisible (k);
@@ -157,19 +181,20 @@ public:
         if (big) arches.push_back ({ x - r - 0.08f, y - r - 0.1f, 2 * (r + 0.08f), r + 0.18f });
         if (withScale) scales.push_back ({ x - 0.42f, y + r + 0.03f, 0.84f, 0.16f });
         if (label.isNotEmpty())
-            labels.push_back ({ label, { x - 0.6f, y + r + (withScale ? 0.2f : 0.04f), 1.2f, 0.17f }, 0.15f, false });
+            labels.push_back ({ label, { x - 0.6f, y + r + (withScale ? 0.2f : 0.04f), 1.2f, 0.185f }, kMinLabelIn, false });
         return k;
     }
     void addDiamond (float x, float y, float r = 0.34f)
     {
-        addLine (x, y - r, x + r, y); addLine (x + r, y, x, y + r);
-        addLine (x, y + r, x - r, y); addLine (x - r, y, x, y - r);
+        addShapeLine (x, 0, y - r, r, y); addShapeLine (x, r, y, 0, y + r);
+        addShapeLine (x, 0, y + r, -r, y); addShapeLine (x, -r, y, 0, y - r);
     }
-    void addTRS (float x, float y) { trs.push_back ({ x, y }); }
+    void addTRS (float x, float y) { trs.push_back ({ tx (x), y }); }
     std::vector<juce::Rectangle<float>> arches;
     std::vector<juce::Point<float>> trs;
     ToggleW* addToggle (int ctlIdx, float x, float y, int n)
     {
+        x = tx (x);
         auto* t = new ToggleW (ctlParam (ctlIdx), n);
         toggles.add (t);
         addAndMakeVisible (t);
@@ -179,6 +204,7 @@ public:
     ButtonW* addButton (int ctlIdx, float x, float y, float r = 0.24f);
     LedW* addLed (int ledIdx, float x, float y, float r = 0.13f)
     {
+        x = tx (x);
         auto* l = new LedW (mod, ledIdx);
         leds.add (l);
         addAndMakeVisible (l);
@@ -187,14 +213,27 @@ public:
     }
     void addLabel (const juce::String& t, float x, float y, float w = 1.2f, float h = 0.15f, bool boxed = false)
     {
-        labels.push_back ({ t, { x - w / 2, y, w, h + 0.03f }, h, boxed });
+        x = tx (x);
+        const float lines2 = t.containsChar ('\n') ? 2.0f : 1.0f;
+        h = juce::jmax (h, kMinLabelIn);
+        labels.push_back ({ t, { x - w / 2, y, w, h * lines2 + 0.02f }, h, boxed });
     }
     void addGlyph (Glyph gl, float x, float y, float w = 0.3f, float h = 0.2f)
     {
-        glyphs.push_back ({ { x - w / 2, y - h / 2, w, h }, gl });
+        glyphs.push_back ({ { tx (x) - w / 2, y - h / 2, w, h }, gl });
     }
-    void addBox (float x, float y, float w, float h) { boxes.push_back ({ x, y, w, h }); }
-    void addLine (float x1, float y1, float x2, float y2) { lines.push_back ({ x1, y1, x2, y2 }); }
+    void addBox (float x, float y, float w, float h) { boxes.push_back ({ tx (x), y, tx (w), h }); }
+    void addLine (float x1, float y1, float x2, float y2) { lines.push_back ({ tx (x1), y1, tx (x2), y2 }); }
+    // part of a small drawing (diamond, bowtie, arrow) centred at cx: dx offsets don't stretch
+    void addShapeLine (float cx, float dx1, float y1, float dx2, float y2)
+    {
+        lines.push_back ({ tx (cx) + dx1, y1, tx (cx) + dx2, y2 });
+    }
+    juce::String tipFor (int ctlIdx) const
+    {
+        const juce::String where = mod.id == "io" ? juce::String ("I/O strip") : juce::String (mod.title).replaceCharacter ('\n', ' ');
+        return where + " - " + mod.ctls[(size_t) ctlIdx].name;
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -251,8 +290,8 @@ public:
             auto rr = t.r * PX;
             bool dim = t.text.startsWith ("~"); // software-only hint label, kept recessive
             auto txt = dim ? t.text.substring (1) : t.text;
-            g.setColour (dim ? inkCol.withAlpha (0.42f) : inkCol);
-            g.setFont (panelFont ((dim ? t.h * 0.85f : t.h) * PX, false));
+            g.setColour (dim ? inkCol.withAlpha (0.62f) : inkCol);
+            g.setFont (panelFont (t.h * PX, false));
             g.drawFittedText (txt, rr.getSmallestIntegerContainer(), juce::Justification::centred,
                               txt.containsChar ('\n') ? 2 : 1, 0.7f);
             if (t.boxed)
@@ -277,7 +316,8 @@ public:
     }
 
     pf50::Module& mod;
-    float wIn;
+    float wIn;       // panel inches, after the horizontal spread
+    float xK = 1.0f; // horizontal spread: positions scale by this, controls keep their size
     CableHost*& host;
     PF50Processor& proc;
     juce::OwnedArray<JackW> jacks;

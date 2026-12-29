@@ -13,6 +13,11 @@
 //         still loads; the format is unchanged so v1.1 sessions open in v1.0.
 //   U06 — reported latency follows every cable gesture, including a cable that
 //         is picked up and dropped back (host delay compensation relies on it).
+//   U07 — window: corner drag zooms with locked proportions, the screen cap,
+//         scrolling past it, zoom controls, wheel routing, saved zoom.
+//   U08 — the three panels are the same size; nothing overlaps or leaves its module.
+//   U09 — presets: save / load round-trip (exact), menu, < >, star, overwrite,
+//         bad files change nothing, factory patches start from a clean panel.
 // Exit code = number of failures.
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/ui/MainView.h"
@@ -54,7 +59,7 @@ int main()
     auto* s = &proc.sys;
     auto J = [&] (Module* m, int jack) { auto* j = v.jackFor (m, jack); jassert (j != nullptr); return j; };
     auto at = [] (pf50ui::JackW* j) { return j->localPointToGlobal (j->getLocalBounds().getCentre()).toFloat(); };
-    const auto empty = v.localPointToGlobal (juce::Point<int> (v.logicalW / 2, pf50ui::HEADER_H + 4)).toFloat(); // gap above the top row
+    const auto empty = v.localPointToGlobal (juce::Point<int> (v.logicalW / 2, 5)).toFloat(); // gap above the top row
     auto cab = [&] (Module* a, int ja, Module* b, int jb) { return Cable { eng.indexOf (a), ja, eng.indexOf (b), jb }; };
     auto has = [&] (Module* a, int ja, Module* b, int jb)
     {
@@ -318,6 +323,217 @@ int main()
         CHECK (count() == 1 && proc.getLatencySamples() == s->audioLatency(), "deleting the cable updates the reported latency",
                proc.getLatencySamples(), s->audioLatency());
         proc.clearAllCables();
+    }
+
+    // ---------------------------------------------------------------- U07 --
+    GROUP ("U07 window: zoom, screen cap, scrolling");
+    {
+        const int W = v.logicalW, H = v.logicalH, HH = pf50ui::HEADER_H;
+        ed->testCap = juce::Point<int> (1400, 900); // a laptop-sized screen
+        auto& con = ed->constrainer;
+        auto drag = [&] (int w, int h)
+        {
+            juce::Rectangle<int> b (0, 0, w, h);
+            con.checkBounds (b, ed->getBounds(), {}, false, false, true, true);
+            ed->setSize (b.getWidth(), b.getHeight());
+        };
+        auto vbar = [&] { return ed->viewport.getVerticalScrollBar().isVisible(); };
+        auto hbar = [&] { return ed->viewport.getHorizontalScrollBar().isVisible(); };
+
+        drag ((int) (0.6 * W), 10);
+        CHECK (std::abs (ed->getZoom() - 0.6f) < 0.01f && ed->getHeight() == (int) std::lround ((float) H * ed->getZoom()) + HH
+               && ! vbar() && ! hbar(), "small: the window is exactly the panel, no blank space", ed->getZoom(), ed->getHeight());
+        bool proportional = true, capped = true, noSideBar = true;
+        for (int w = 560; w <= 1390; w += 10)
+        {
+            drag (w, 10);
+            const auto shown = v.getBoundsInParent();
+            if (std::abs ((float) shown.getWidth() / (float) shown.getHeight() - (float) W / (float) H) > 0.004f) proportional = false;
+            if (ed->getWidth() > 1400 || ed->getHeight() > 900) capped = false;
+            if (hbar()) noSideBar = false;
+        }
+        CHECK (proportional, "dragging keeps the panel's proportions at every width");
+        CHECK (capped, "the window never exceeds the screen cap");
+        CHECK (noSideBar, "widening never needs sideways scrolling");
+        drag (1390, 10);
+        CHECK (vbar() && ed->getHeight() == 900 && ed->getZoom() > 1.3f, "wide: the window stops at the cap and scrolls up and down", ed->getZoom());
+        ed->viewport.setViewPosition (0, 1 << 20);
+        const auto ioBottom = ed->getLocalArea (&v, juce::Rectangle<int> (0, H - 4, W, 4)).getBottom();
+        CHECK (ioBottom <= ed->getHeight() + 1, "scrolled to the end, the I/O strip is fully visible", ioBottom, ed->getHeight());
+        drag (2800, 10);
+        CHECK (ed->getZoom() > 2.5f && vbar() && hbar() && ed->getWidth() == 1400, "past the screen's width the zoom keeps rising", ed->getZoom());
+
+        ed->zoomTo (1.5f);
+        const juce::Point<float> anchor (300, 200);
+        auto under = [&] { return (anchor + ed->viewport.getViewPosition().toFloat()) / ed->getZoom(); };
+        ed->viewport.setViewPosition (150, 300);
+        const auto before = under();
+        ed->zoomTo (2.0f, anchor);
+        CHECK (under().getDistanceFrom (before) < 1.5f, "zooming keeps the point under the pointer in place", under().getDistanceFrom (before));
+
+        ed->zoomTo (1.0f); ed->stepZoom (1);
+        CHECK (std::abs (ed->getZoom() - 1.1f) < 0.001f, "+ goes to the next step", ed->getZoom());
+        ed->stepZoom (-1); ed->stepZoom (-1);
+        CHECK (std::abs (ed->getZoom() - 0.9f) < 0.001f, "- goes to the previous step", ed->getZoom());
+        ed->zoomTo (99.0f); const float top = ed->getZoom(); ed->zoomTo (0.01f);
+        CHECK (top == 3.0f && ed->getZoom() == 0.5f, "zoom stays within 50-300 %", ed->getZoom(), top);
+        ed->zoomTo (ed->zoomToFitPanel());
+        CHECK (! vbar() && ! hbar(), "Fit whole panel shows everything", ed->getZoom());
+
+        // plain wheel over a knob scrolls the panel and leaves the knob alone
+        ed->zoomTo (1.4f); ed->viewport.setViewPosition (0, 0);
+        pf50ui::KnobW* knob = v.modules()[0]->knobs[0];
+        proc.apvts.getParameter (PF50Processor::paramID (v.modules()[0]->mod, 0))->setValueNotifyingHost (0.5f);
+        knob = nullptr;
+        for (auto* k : v.modules()[0]->knobs) if (std::abs (k->val - 0.5f) < 1e-6f) { knob = k; break; }
+        const float was = knob->val;
+        juce::MouseWheelDetails wd; wd.deltaX = 0; wd.deltaY = -0.5f; wd.isReversed = false; wd.isSmooth = true; wd.isInertial = false;
+        auto ev = [&] (juce::ModifierKeys mods)
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 5, 5 }, mods, 0, 0, 0, 0, 0, knob, knob,
+                                     juce::Time::getCurrentTime(), { 5, 5 }, juce::Time::getCurrentTime(), 1, false);
+        };
+        knob->mouseWheelMove (ev ({}), wd);
+        CHECK (knob->val == was && ed->viewport.getViewPositionY() > 0, "scrolling over a knob moves the panel, not the knob", ed->viewport.getViewPositionY());
+        knob->mouseWheelMove (ev (juce::ModifierKeys (juce::ModifierKeys::altModifier)), wd); pump (1);
+        CHECK (knob->val < was, "Option-scroll nudges the knob", knob->val, was);
+        const float z0 = ed->getZoom();
+        knob->mouseWheelMove (ev (juce::ModifierKeys (juce::ModifierKeys::commandModifier)), wd);
+        CHECK (ed->getZoom() < z0, "Cmd-scroll zooms", ed->getZoom(), z0);
+
+        // cables still land on the right jack when zoomed and scrolled
+        reset(); ed->zoomTo (1.75f); ed->viewport.setViewPosition (120, 500);
+        v.jackDragStart (vcfIn, {}); v.jackDragMove (at (vcfPIn)); v.jackDragEnd (at (vcfPIn));
+        CHECK (has (s->vco, VCO::jSawB, s->vcfP, VCF1973::jIn), "patching works while zoomed and scrolled");
+
+        ed->zoomTo (1.25f);
+        juce::MemoryBlock mb; proc.getStateInformation (mb);
+        PF50Processor p2; p2.setStateInformation (mb.getData(), (int) mb.getSize());
+        std::unique_ptr<juce::AudioProcessorEditor> e2 (p2.createEditor());
+        CHECK (std::abs (dynamic_cast<pf50ui::PF50Editor*> (e2.get())->getZoom() - 1.25f) < 0.001f, "the zoom is saved with the session");
+        e2.reset();
+        CHECK (std::abs (p2.getEditorZoom() - 1.25f) < 0.001f, "closing and reopening keeps it");
+        ed->testCap.reset();
+    }
+
+    // ---------------------------------------------------------------- U08 --
+    GROUP ("U08 matching panels");
+    {
+        const auto& r = v.panelRects();
+        CHECK (r.size() == 3 && r[0].getWidth() == r[1].getWidth() && r[1].getWidth() == r[2].getWidth()
+               && r[0].getHeight() == r[1].getHeight() && r[1].getHeight() == r[2].getHeight()
+               && r[0].getX() == r[1].getX() && r[1].getX() == r[2].getX(), "all three panels have the same size and edges",
+               r[0].getWidth(), r[1].getWidth());
+        int overlaps = 0, outside = 0, gaps = 0;
+        for (auto* m : v.modules())
+        {
+            std::vector<juce::Component*> cs;
+            for (auto* c : m->jacks) cs.push_back (c);
+            for (auto* c : m->knobs) cs.push_back (c);
+            for (auto* c : m->buttons) cs.push_back (c);
+            for (size_t i = 0; i < cs.size(); ++i)
+            {
+                if (! m->getLocalBounds().contains (cs[i]->getBounds())) ++outside;
+                for (size_t k = i + 1; k < cs.size(); ++k)
+                {
+                    const auto a = cs[i]->getBounds().toFloat(), b = cs[k]->getBounds().toFloat();
+                    if (a.getCentre().getDistanceFrom (b.getCentre()) < (a.getWidth() + b.getWidth()) * 0.5f - 7.0f) ++overlaps;
+                }
+            }
+        }
+        for (int i = 0; i + 1 < v.modules().size(); ++i)
+        {
+            auto a = v.modules()[i]->getBounds(), b = v.modules()[i + 1]->getBounds();
+            if (a.getY() == b.getY() && a.getRight() != b.getX()) ++gaps;
+        }
+        CHECK (overlaps == 0 && outside == 0 && gaps == 0, "no control overlaps another, leaves its module, or leaves a gap", overlaps, outside + gaps);
+    }
+
+    // ---------------------------------------------------------------- U09 --
+    GROUP ("U09 presets");
+    {
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pf50_ux_presets_" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+        proc.setUserPresetFolder (tmp);
+        auto values = [] (PF50Processor& p) { std::vector<float> x; for (auto* q : p.getParameters()) x.push_back (q->getValue()); return x; };
+
+        // factory patches start from a clean panel
+        PF50Processor clean; clean.loadFactoryPatch (3);
+        juce::Random rnd (50);
+        for (auto* q : proc.getParameters()) q->setValueNotifyingHost (rnd.nextFloat());
+        CHECK (proc.isPresetModified() && ed->presetText().endsWith ("*"), "changing the panel adds a star");
+        ed->presetMenuChosen (4);
+        CHECK (values (proc) == values (clean) && proc.cableSnapshot() == clean.cableSnapshot() && ed->presetText() == "Random Dance",
+               "a factory patch sets the whole panel; nothing carries over");
+
+        // a deliberately awkward patch: random everything, stacked and bidirectional cables
+        for (auto* q : proc.getParameters()) q->setValueNotifyingHost (rnd.nextFloat());
+        proc.addCable (eng.indexOf (s->vco), VCO::jSineB, eng.indexOf (s->tws), TWS::jIn0);
+        proc.addCable (eng.indexOf (s->vcoP), VCO::jSineB, eng.indexOf (s->router), BiRouter::jB_0);
+        const auto wantV = values (proc); const auto wantC = proc.cableSnapshot(); const int wantL = proc.getLatencySamples();
+        CHECK (ed->saveUserPresetNamed ("Zebra 1") && proc.userPresetFiles().size() == 1 && ed->presetText() == "Zebra 1",
+               "SAVE writes a file and shows its name");
+        ed->presetMenuChosen (1); // Init
+        CHECK (proc.cableSnapshot().empty() && proc.getLatencySamples() == 0, "Init empties the panel");
+        ed->rebuildPresetMenu(); ed->presetMenuChosen (pf50ui::PF50Editor::kUserBase);
+        CHECK (values (proc) == wantV && proc.cableSnapshot() == wantC && proc.getLatencySamples() == wantL && ! proc.isPresetModified(),
+               "loading it restores every knob, switch and cable exactly, and the reported delay", (double) wantV.size(), (double) wantC.size());
+
+        // same audio, sample for sample
+        {
+            auto render = [] (PF50Processor& p)
+            {
+                p.setRateAndBufferSizeDetails (48000.0, 256); p.prepareToPlay (48000.0, 256);
+                std::vector<float> out; juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m;
+                for (int i = 0; i < 200; ++i) { b.clear(); m.clear(); if (i == 4) m.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 100), 0);
+                                                p.processBlock (b, m); out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + 256); }
+                return out;
+            };
+            PF50Processor a, b; juce::String err; a.loadFactoryPatch (1); a.setUserPresetFolder (tmp); b.setUserPresetFolder (tmp);
+            a.saveUserPreset (tmp.getChildFile ("voice.pf50preset"), "voice", err);
+            const bool ok = b.loadUserPreset (tmp.getChildFile ("voice.pf50preset"), err);
+            const auto ra = render (a), rb = render (b);
+            float pk = 0; for (float x : ra) pk = std::max (pk, std::abs (x));
+            CHECK (ok && ra == rb && pk > 0.1f, "a saved patch sounds identical when reloaded (bit-exact)", pk);
+        }
+
+        // stepping, replacing, bad files
+        proc.loadFactoryPatch (4); ed->stepPreset (1);
+        CHECK (ed->presetText() == "voice" || ed->presetText() == "Zebra 1", "> goes from the last factory patch to your presets");
+        ed->stepPreset (-1); CHECK (ed->presetText() == "Sequenced Line", "< goes back");
+       #if ! JUCE_LINUX // (a modal window needs a window manager, which headless CI lacks)
+        ed->saveUserPresetNamed ("Zebra 1");
+        CHECK (ed->pendingDialog() != nullptr && proc.getPresetLabel().factory == 4, "an existing name asks before replacing");
+        ed->pendingDialog()->exitModalState (0); pump (3);
+       #endif
+        const auto good = tmp.getChildFile ("Zebra 1.pf50preset").loadFileAsString();
+        PF50Processor check; juce::String err; check.loadUserPreset (tmp.getChildFile ("Zebra 1.pf50preset"), err);
+        CHECK (check.cableSnapshot() == wantC, "Cancel leaves the old file alone");
+
+        const auto v0 = values (proc); const auto c0 = proc.cableSnapshot();
+        int accepted = 0, n = 0;
+        auto bad = [&] (const juce::String& text)
+        {
+            auto f = tmp.getChildFile ("bad.pf50preset"); f.replaceWithText (text); ++n;
+            juce::String e; if (proc.loadUserPreset (f, e) || e.isEmpty()) { ++accepted; std::printf ("    accepted: %s\n", text.substring (0, 60).toRawUTF8()); }
+        };
+        bad (""); bad ("hello"); bad ("{}"); bad (good.substring (0, good.length() / 2));
+        bad (good.replace ("Paperface 50 preset", "Serge Animal TKB v2 preset"));
+        bad (good.replace ("\"formatVersion\": 1", "\"formatVersion\": 2"));
+        bad (good.replace ("\"value\": 0.", "\"value\": 9."));
+        bad (good.replace ("\"a\": \"vco\"", "\"a\": \"nope\""));
+        bad (good.replace ("\"ja\": ", "\"ja\": 9"));
+        bad (good.replace ("\"cables\"", "\"cabels\""));
+        CHECK (accepted == 0 && values (proc) == v0 && proc.cableSnapshot() == c0, "damaged, foreign and newer files are refused and change nothing", n, accepted);
+
+        // the name travels with the session; older sessions have none
+        juce::MemoryBlock mb; ed->rebuildPresetMenu(); proc.loadUserPreset (tmp.getChildFile ("Zebra 1.pf50preset"), err); proc.getStateInformation (mb);
+        PF50Processor p2; p2.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (p2.getPresetLabel().user == "Zebra 1" && ! p2.isPresetModified(), "a reopened session remembers its preset");
+        auto old = juce::ValueTree::readFromData (mb.getData(), mb.getSize()); old.removeAllProperties (nullptr);
+        juce::MemoryBlock omb; { juce::MemoryOutputStream mo (omb, false); old.writeToStream (mo); }
+        PF50Processor p3; p3.setStateInformation (omb.getData(), (int) omb.getSize());
+        CHECK (values (p3) == wantV && p3.cableSnapshot() == wantC && p3.getEditorZoom() == 0.0f, "a v1.2 session still loads completely");
+        tmp.deleteRecursively();
     }
 
     std::printf ("\n==================== %d passed, %d failed ====================\n", passed, failed);

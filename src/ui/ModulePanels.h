@@ -62,7 +62,7 @@ inline void buildSSG (ModuleComp& c, SSG& m)
 {
     juce::ignoreUnused (m);
     // smooth
-    c.addBox (0.14f, 0.72f, 2.72f, 2.6f);
+    c.addBox (0.14f, 0.72f, 2.72f, 2.74f); // encloses the HOLD label
     c.addJack (SSG::jSmIn, 0.5f, 1.1f, "~IN", true);
     c.addLed (0, 1.28f, 1.1f);
     c.addLine (1.42f, 1.1f, 1.62f, 1.1f);
@@ -112,13 +112,13 @@ inline void buildCVPro (ModuleComp& c, CVPro& m)
                 c.addLine (0.5f, y + 0.34f, 0.5f, y + 0.61f);
             }
             c.addKnob (cb + i, 1.5f, y, false, true);
-            c.arches.push_back ({ 1.5f - 0.33f, y - 0.35f, 0.66f, 0.33f }); // ref arches all knobs here
+            c.arches.push_back ({ c.tx (1.5f) - 0.33f, y - 0.35f, 0.66f, 0.33f }); // ref arches all knobs here
         }
         c.addJack (jb + 3, 2.45f, y0 + 0.32f, "~OUT", false);
-        c.addLine (2.45f, y0 + 0.54f, 2.45f, y0 + 0.9f); // out jack → level LED
+        c.addLine (2.45f, y0 + 0.75f, 2.45f, y0 + 0.9f); // out jack → level LED
         c.addLed (s, 2.45f, y0 + 1.05f);
         c.addKnob (cb + 3, 2.45f, y0 + 2.2f, false);
-        c.addLabel ("~OFFSET", 2.42f, y0 + 2.5f, 0.9f, 0.14f);
+        c.addLabel ("~OFFSET", 2.45f, y0 + 2.47f, 0.9f, 0.14f);
     }
 }
 
@@ -137,12 +137,12 @@ inline void buildTWS (ModuleComp& c, TWS& m)
         c.addKnob ((int) TWS::cAtt0 + s, 0.55f, y0 + 1.25f, true);
         c.addJack (jb + 2, 1.5f, y0 + 1.25f, "~VC 2", true);
         // bowtie device framing the bipolar VC input (per drawing)
-        c.addLine (1.16f, y0 + 0.97f, 1.16f, y0 + 1.53f);
-        c.addLine (1.16f, y0 + 0.97f, 1.44f, y0 + 1.25f);
-        c.addLine (1.16f, y0 + 1.53f, 1.44f, y0 + 1.25f);
-        c.addLine (1.84f, y0 + 0.97f, 1.84f, y0 + 1.53f);
-        c.addLine (1.84f, y0 + 0.97f, 1.56f, y0 + 1.25f);
-        c.addLine (1.84f, y0 + 1.53f, 1.56f, y0 + 1.25f);
+        for (float d : { -1.0f, 1.0f })
+        {
+            c.addShapeLine (1.5f, 0.34f * d, y0 + 0.97f, 0.34f * d, y0 + 1.53f);
+            c.addShapeLine (1.5f, 0.34f * d, y0 + 0.97f, 0.06f * d, y0 + 1.25f);
+            c.addShapeLine (1.5f, 0.34f * d, y0 + 1.53f, 0.06f * d, y0 + 1.25f);
+        }
         c.addJack (jb + 4, 2.5f, y0 + 1.25f);
     }
 }
@@ -173,8 +173,8 @@ inline void buildVCF (ModuleComp& c, VCF1973& m)
     c.addJack (VCF1973::jVCFreq, 1.5f, 3.95f, "VC FREQ");
     c.addKnob (VCF1973::cGain, 0.5f, 4.95f, false);
     c.addKnob (VCF1973::cVCProc, 1.5f, 4.95f, false, true);
-    c.addLine (0.5f, 4.15f, 0.5f, 4.68f);
-    c.addLine (1.5f, 4.15f, 1.5f, 4.68f);
+    c.addLine (0.5f, 4.38f, 0.5f, 4.68f); // from under the labels to the knobs
+    c.addLine (1.5f, 4.38f, 1.5f, 4.68f);
     c.addKnob (VCF1973::cFreq, 0.5f, 6.15f, true);
     c.addLabel ("FREQ", 0.5f, 6.55f, 0.8f, 0.15f, true);
     c.addKnob (VCF1973::cQ, 1.5f, 6.15f, true);
@@ -265,10 +265,10 @@ inline void buildGates (ModuleComp& c, DualGates& m)
         c.addLabel ("GAIN", 1.9f, y0 + 0.62f, 0.8f, 0.14f, true);
         c.addJack (jb + 1, 0.5f, y0 + 1.05f, "LIN");
         c.addJack (jb + 4, 1.9f, y0 + 1.45f);
-        c.addLine (1.9f, y0 + 1.05f, 2.35f, y0 + 1.45f);
-        c.addLine (2.35f, y0 + 1.45f, 1.9f, y0 + 1.85f);
-        c.addLine (1.9f, y0 + 1.85f, 1.45f, y0 + 1.45f);
-        c.addLine (1.45f, y0 + 1.45f, 1.9f, y0 + 1.05f);
+        c.addShapeLine (1.9f, 0, y0 + 1.05f, 0.45f, y0 + 1.45f);
+        c.addShapeLine (1.9f, 0.45f, y0 + 1.45f, 0, y0 + 1.85f);
+        c.addShapeLine (1.9f, 0, y0 + 1.85f, -0.45f, y0 + 1.45f);
+        c.addShapeLine (1.9f, -0.45f, y0 + 1.45f, 0, y0 + 1.05f);
         c.addToggle (cb + 1, 0.95f, y0 + 1.62f, 3);
         c.addLabel ("DC",  1.32f, y0 + 1.38f, 0.4f, 0.125f);
         c.addLabel ("AC",  1.32f, y0 + 1.56f, 0.4f, 0.125f);
@@ -327,11 +327,11 @@ inline void buildSeq4 (ModuleComp& c, Seq4& m)
     c.addJack (Seq4::jA, 4.45f, 1.85f, "A");
     c.addJack (Seq4::jB, 4.45f, 2.72f, "B");
     c.addJack (Seq4::jC, 4.45f, 3.59f, "C");
-    c.addJack (Seq4::jClock, 3.95f, 4.75f, "CLOCK");
-    c.addJack (Seq4::jReset, 4.6f, 4.75f, "RESET");
-    c.addJack (Seq4::jHold, 3.95f, 5.85f, "HOLD");
-    c.addJack (Seq4::jUpDown, 4.6f, 5.85f);
-    c.addLabel ("UP / DOWN", 4.55f, 6.11f, 0.85f, 0.13f);
+    c.addJack (Seq4::jClock, 4.02f, 4.75f, "CLOCK");
+    c.addJack (Seq4::jReset, 4.66f, 4.75f, "RESET");
+    c.addJack (Seq4::jHold, 4.02f, 5.85f, "HOLD");
+    c.addJack (Seq4::jUpDown, 4.66f, 5.85f);
+    c.addLabel ("UP / DOWN", 4.61f, 6.11f, 0.82f, 0.13f);
 }
 
 inline void buildClock (ModuleComp& c, MetroClock& m)

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SergePaperface50 VERSION 1.2.0)
+project(SergePaperface50 VERSION 1.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,8 @@ function(pf50_common target)
   target_compile_definitions(${target} PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    PF50_VERSION_STRING="${PROJECT_VERSION}")
   target_link_libraries(${target} PRIVATE
     juce::juce_audio_utils
     PUBLIC

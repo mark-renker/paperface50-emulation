@@ -101,3 +101,16 @@ Soft bar ✓ critic verdict YES (R5). GAUNTLET COMPLETE — exit by WIN.
 - UX counts updated: First Voice has 8 cables since the level fix.
 - Linux x86-64: gauntlet 73/73, UX 36/36, bench 0 failing gates, 6 known failures.
   macOS build, auval and Ableton: not yet run.
+
+## 2026-12-28 — v1.3.0: window, presets, matching panels
+- Asked for by Mark after trying v1.2.0: larger window, zoom, scrolling and widening with
+  locked proportions, presets, and a centre panel that matches the other two.
+- Window rules are the ones he settled on for Serge Animal TKB v2 (2026-11-03b): corner
+  drag zooms, the window stops at ~95 % x 92 % of the screen, then the panel scrolls. Added
+  here: the scrollbar gets its own width, zoom keeps the pointed-at spot in place, fit
+  commands, pinch, and a cable held near an edge scrolls the panel.
+- Presets: codec ported from Serge Animal TKB v2.1. Loading is all-or-nothing.
+- HELIOS and TEMPO DI ROMA (16 in of modules) are spread to PARIS-FLASH's 18 in; controls
+  keep their size.
+- Fixed: factory patches left knobs they don't mention at the previous patch's settings.
+- UX suite 68 checks on Linux (U07 window, U08 panels, U09 presets).

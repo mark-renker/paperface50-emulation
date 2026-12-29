@@ -34,6 +34,20 @@ The plug-ins appear under **Renky Denk Audio › Paperface 50 / Paperface 50 FX*
 
 ## Status
 
+**v1.3.0** (branch, not released) — a bigger, resizable window and presets.
+- **Window:** drag the corner to make the panel larger or smaller; it always keeps its
+  proportions. Once the window reaches the size of your screen it stops growing and the
+  panel scrolls. There is also a zoom menu (50-300 %), - / + buttons, pinch, and
+  Cmd-scroll. The zoom is saved with the session. Plain scrolling now moves the panel;
+  hold Option to scroll a knob.
+- **Presets:** SAVE stores every knob, switch and cable as a `.pf50preset` file in
+  `~/Music/Renky Denk Audio/Paperface 50/Presets`, shared by both plug-ins. The menu lists
+  factory patches and your own, `<` and `>` step through them, and a star marks unsaved
+  changes. Factory patches now start from a clean panel.
+- **Panel:** HELIOS, PARIS-FLASH and TEMPO DI ROMA are now the same size (the two
+  narrower ones are spaced out), labels are larger, and knobs have tooltips.
+- The sound engine is unchanged from v1.2.0.
+
 **v1.2.0** (branch, not released) — combines v1.1.0 with the factory-patch level
 fix and three DSP changes: FX latency is reported to the host, knobs move smoothly
 instead of in block-sized steps, and the triple waveshaper folds at 2x oversampling.
