@@ -240,17 +240,20 @@ void PF50Processor::removeCable (const Cable& c)
 }
 bool PF50Processor::restoreCable (const Cable& c, int orderIndex)
 {
-    const juce::SpinLock::ScopedLockType sl (engineLock);
-    auto& e = sys.engine;
-    if (c.modA < 0 || c.modB < 0 || c.modA >= (int) e.mods.size() || c.modB >= (int) e.mods.size()) return false;
-    if (c.jackA < 0 || c.jackB < 0 || c.jackA >= (int) e.mods[(size_t) c.modA]->jacks.size()
-                                   || c.jackB >= (int) e.mods[(size_t) c.modB]->jacks.size()) return false;
-    if (c.modA == c.modB && c.jackA == c.jackB) return false;
-    if (std::find (e.cables.begin(), e.cables.end(), c) != e.cables.end()) return false;
-    const auto pos = (size_t) juce::jlimit (0, (int) e.cables.size(), orderIndex);
-    e.cables.insert (e.cables.begin() + (std::ptrdiff_t) pos, c);
-    e.rebuild();
-    ++cableVer;
+    {
+        const juce::SpinLock::ScopedLockType sl (engineLock);
+        auto& e = sys.engine;
+        if (c.modA < 0 || c.modB < 0 || c.modA >= (int) e.mods.size() || c.modB >= (int) e.mods.size()) return false;
+        if (c.jackA < 0 || c.jackB < 0 || c.jackA >= (int) e.mods[(size_t) c.modA]->jacks.size()
+                                       || c.jackB >= (int) e.mods[(size_t) c.modB]->jacks.size()) return false;
+        if (c.modA == c.modB && c.jackA == c.jackB) return false;
+        if (std::find (e.cables.begin(), e.cables.end(), c) != e.cables.end()) return false;
+        const auto pos = (size_t) juce::jlimit (0, (int) e.cables.size(), orderIndex);
+        e.cables.insert (e.cables.begin() + (std::ptrdiff_t) pos, c);
+        e.rebuild();
+        ++cableVer;
+    }
+    updateLatency();
     return true;
 }
 void PF50Processor::clearAllCables()

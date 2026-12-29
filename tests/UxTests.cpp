@@ -11,6 +11,8 @@
 //   U04 — right-click helpers: cables listed newest-first.
 //   U05 — state: cable order survives a round-trip; the v1.0 state layout
 //         still loads; the format is unchanged so v1.1 sessions open in v1.0.
+//   U06 — reported latency follows every cable gesture, including a cable that
+//         is picked up and dropped back (host delay compensation relies on it).
 // Exit code = number of failures.
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/ui/MainView.h"
@@ -61,7 +63,8 @@ int main()
         return false;
     };
     auto count = [&] { return proc.cableSnapshot().size(); };
-    auto reset = [&] { proc.loadFactoryPatch (1); pump (1); }; // First Voice: 7 cables
+    const size_t N = 8; // cables in the First Voice factory patch
+    auto reset = [&] { proc.loadFactoryPatch (1); pump (1); };
     auto drag = [&] (pf50ui::JackW* from, juce::Point<float> to, bool cmd)
     {
         v.jackDragStart (from, cmd ? juce::ModifierKeys (juce::ModifierKeys::commandModifier) : juce::ModifierKeys());
@@ -82,16 +85,17 @@ int main()
     GROUP ("U01 VCV Rack-style cable gestures");
     {
         reset();
+        CHECK (count() == N, "First Voice loads the expected number of cables", (double) count(), (double) N);
         CHECK (v.jackAt (v.getLocalPoint (nullptr, empty)) == nullptr, "test probe point is empty panel");
 
         v.jackDragStart (vcfIn, {});
         const size_t during = count();
         v.jackDragEnd (empty);
-        CHECK (during == 6 && count() == 6 && ! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
+        CHECK (during == N - 1 && count() == N - 1 && ! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
                "drag an occupied input to empty panel removes its cable", (double) count());
 
         reset(); drag (vcfIn, at (vcfPIn), false);
-        CHECK (count() == 7 && has (s->vco, VCO::jSawB, s->vcfP, VCF1973::jIn)
+        CHECK (count() == N && has (s->vco, VCO::jSawB, s->vcfP, VCF1973::jIn)
                && ! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
                "drag an occupied input onto another input re-patches it");
 
@@ -109,24 +113,24 @@ int main()
         CHECK (proc.cableSnapshot() == before, "an invalid (Out-Out) drop restores the cable in place");
 
         reset(); drag (envOut, at (twsIn), false);
-        CHECK (count() == 8 && has (s->env, EnvGen::jOut, s->tws, TWS::jIn0)
+        CHECK (count() == N + 1 && has (s->env, EnvGen::jOut, s->tws, TWS::jIn0)
                && has (s->env, EnvGen::jOut, s->gates, DualGates::jLog0)
                && has (s->env, EnvGen::jOut, s->vcfH, VCF1973::jVCFreq),
                "drag from an output always adds a new cable (fan-out)");
 
         reset(); drag (vcoSawB, at (vcoSineB), true);
-        CHECK (count() == 7 && has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jIn)
+        CHECK (count() == N && has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jIn)
                && ! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
                "Cmd-drag an occupied output moves its cable's output end");
 
         reset(); drag (envOut, at (vcoSineB), true);
-        CHECK (count() == 7 && has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jVCFreq)
+        CHECK (count() == N && has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jVCFreq)
                && has (s->env, EnvGen::jOut, s->gates, DualGates::jLog0)
                && ! has (s->env, EnvGen::jOut, s->vcfH, VCF1973::jVCFreq),
                "Cmd-drag moves the output's MOST RECENT cable only");
 
         reset(); drag (vcfIn, at (vcoSineB), true);
-        CHECK (count() == 8 && has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jIn)
+        CHECK (count() == N + 1 && has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jIn)
                && has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
                "Cmd-drag an occupied input stacks a new cable on it");
 
@@ -136,13 +140,13 @@ int main()
         CHECK (! has (s->vco, VCO::jSineB, s->vcfH, VCF1973::jIn) && has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
                "stacked cables come off most-recent-first");
         drag (vcfIn, empty, false);
-        CHECK (! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn) && count() == 6,
+        CHECK (! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn) && count() == N - 1,
                "... and the next drag removes the next one");
 
         reset(); drag (vcoSawB, empty, false);
-        CHECK (count() == 7, "plain drag from an output to empty panel changes nothing");
+        CHECK (count() == N, "plain drag from an output to empty panel changes nothing");
         drag (vcoSawB, empty, true);
-        CHECK (count() == 6 && ! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
+        CHECK (count() == N - 1 && ! has (s->vco, VCO::jSawB, s->vcfH, VCF1973::jIn),
                "Cmd-drag an output's cable to empty panel deletes it");
 
         reset(); before = proc.cableSnapshot();
@@ -199,7 +203,7 @@ int main()
         v.jackDragStart (twsIn, {});            // empty input: brand-new cable
         const auto fresh = v.dragColour();
         v.jackDragEnd (empty);
-        CHECK (whileHeld == picked && fresh != picked && count() == 7,
+        CHECK (whileHeld == picked && fresh != picked && count() == N,
                "picked-up cable keeps its colour; a new cable is drawn white");
 
         // fan-out from one output gets varied colours (not just two)
@@ -242,8 +246,8 @@ int main()
         reset();
         proc.addCable (eng.indexOf (s->env), EnvGen::jOut, eng.indexOf (s->tws), TWS::jIn0);
         auto list = v.cablesAtNewestFirst (envOut);
-        CHECK (list.size() == 3 && list[0] == cab (s->env, EnvGen::jOut, s->tws, TWS::jIn0)
-               && list[2] == cab (s->env, EnvGen::jOut, s->gates, DualGates::jLog0),
+        CHECK (list.size() == 4 && list[0] == cab (s->env, EnvGen::jOut, s->tws, TWS::jIn0)
+               && list[3] == cab (s->env, EnvGen::jOut, s->gates, DualGates::jLog0),
                "jack menu lists its cables newest first");
         CHECK (v.cablesAtNewestFirst (J (s->vco, VCO::jSineW)).empty(), "empty jack has nothing to list");
     }
@@ -285,6 +289,35 @@ int main()
             for (auto k : { "a", "ja", "b", "jb" }) if (! c.hasProperty (k)) onlyOldKeys = false;
         }
         CHECK (onlyOldKeys, "saved cable layout is unchanged from v1.0 (opens in v1.0 too)");
+    }
+
+    // ---------------------------------------------------------------- U06 --
+    GROUP ("U06 reported latency follows cable gestures");
+    {
+        // IN -> waveshaper -> OUT: the 2x folder makes this route 3 samples long
+        proc.clearAllCables();
+        proc.addCable (eng.indexOf (s->io),  IOStrip::jAudioL, eng.indexOf (s->tws), TWS::jIn0);
+        proc.addCable (eng.indexOf (s->tws), TWS::jB0,         eng.indexOf (s->io),  IOStrip::jMainL);
+        const int patched = proc.getLatencySamples();
+        CHECK (patched > 0 && patched == s->audioLatency(), "waveshaper route reports its delay", patched, s->audioLatency());
+
+        v.jackDragStart (twsIn, {});
+        CHECK (proc.getLatencySamples() == s->audioLatency(), "latency is right while the cable is held",
+               proc.getLatencySamples(), s->audioLatency());
+        v.jackDragEnd (at (twsIn));
+        CHECK (count() == 2 && proc.getLatencySamples() == patched, "pick up + drop back restores the reported latency",
+               proc.getLatencySamples(), patched);
+
+        drag (twsIn, at (vcoSineB), false);
+        const bool restored = count() == 2;
+        // (Out-Out drop is invalid, so the cable goes back)
+        CHECK (restored && proc.getLatencySamples() == patched, "an invalid drop restores the reported latency",
+               proc.getLatencySamples(), patched);
+
+        drag (twsIn, empty, false);
+        CHECK (count() == 1 && proc.getLatencySamples() == s->audioLatency(), "deleting the cable updates the reported latency",
+               proc.getLatencySamples(), s->audioLatency());
+        proc.clearAllCables();
     }
 
     std::printf ("\n==================== %d passed, %d failed ====================\n", passed, failed);
