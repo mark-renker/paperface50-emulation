@@ -90,3 +90,14 @@ Soft bar ✓ critic verdict YES (R5). GAUNTLET COMPLETE — exit by WIN.
   adapted to PF50). Cast-only cleanup of the pre-existing int->float /
   deprecated-API warnings in the UI and plugin sources; the remaining
   -Wsign-conversion warnings are all in the (untouched) engine headers.
+
+## 2026-12-28 — v1.2.0: local v1.1.0 and GitHub main combined, plus PRs #3, #4 and #5
+- Brings together the cable gestures (v1.1.0, previously only on Mark's Mac), the
+  factory-patch level fix and measurement bench (GitHub main), and three DSP fixes
+  that had been merged into side branches but not main.
+- Found while combining: restoreCable (v1.1.0) did not update the reported latency
+  (PR #3). After picking up and dropping back a cable on a waveshaper route the host
+  was told 0 samples instead of 3. Fixed; UX group U06 covers it.
+- UX counts updated: First Voice has 8 cables since the level fix.
+- Linux x86-64: gauntlet 73/73, UX 36/36, bench 0 failing gates, 6 known failures.
+  macOS build, auval and Ableton: not yet run.

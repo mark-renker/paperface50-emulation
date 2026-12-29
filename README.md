@@ -34,6 +34,12 @@ The plug-ins appear under **Renky Denk Audio › Paperface 50 / Paperface 50 FX*
 
 ## Status
 
+**v1.2.0** (branch, not released) — combines v1.1.0 with the factory-patch level
+fix and three DSP changes: FX latency is reported to the host, knobs move smoothly
+instead of in block-sized steps, and the triple waveshaper folds at 2x oversampling.
+Saved patches keep their settings; patches using the waveshaper sound cleaner at
+high notes and drive, and routes through it are 3 samples longer (reported to the host).
+
 **v1.1.0** — VCV Rack-style cable gestures (see [Patching](#patching)), stable
 cable colours and jack tooltips; DSP unchanged from v1.0, and saved sessions
 are compatible both ways (v1.0 sessions open in v1.1 and vice versa).

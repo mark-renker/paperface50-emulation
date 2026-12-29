@@ -1,6 +1,6 @@
 {
   "about": "Intended null-test changes, declared by the change that makes them. run_bench.py applies this file only when it differs from the reference's copy. Each mismatching case takes the first entry whose globs match. 'shift': the case must equal the reference exactly after a time shift of 'lag' samples (lag > 0: the new output is earlier), or, with 'max_residual_db', come within that residual at that lag once the first 10% of the capture has passed. 'any': accepted for the stated reason; the spectral metrics are still compared with the reference.",
-  "change": "Triple waveshaper runs its folder at 2x (polyphase IIR half-band up/down) when a section is patched",
+  "change": "v1.2.0 against v1.0.1/v1.1.0 (same engine): PR #3 latency, PR #4 knob smoothing, PR #5 2x waveshaper folder, together. Each PR also passes on its own against its parent.",
   "accept": [
     {
       "cases": [
@@ -18,6 +18,36 @@
       ],
       "expect": "any",
       "reason": "Routes through the waveshaper now include its 3-sample filter delay; measured and reported latency are gated directly."
+    },
+    {
+      "cases": [
+        "gates_*",
+        "vcf_*",
+        "lat_io_gates",
+        "lat_io_cvpro_gates",
+        "lat_io_balout"
+      ],
+      "expect": "shift",
+      "lag": 1,
+      "reason": "DAW-in audio now reaches every module in the same sample instead of one sample later; nothing else changes."
+    },
+    {
+      "cases": [
+        "vco_*",
+        "master_saw_*",
+        "dc_vco_*",
+        "dc_tws_vcf",
+        "patch_first_voice"
+      ],
+      "expect": "any",
+      "reason": "The oscillator free-runs from sample 0 and now receives its pitch CV one sample earlier, so its phase differs by one sample at the pre-note pitch: a fractional time offset, not a whole-sample shift."
+    },
+    {
+      "cases": [
+        "zip_*"
+      ],
+      "expect": "any",
+      "reason": "The zipper cases index their knob schedule by sample number while the audio now arrives one sample earlier, so knob and signal are offset by one sample relative to the old render. These cases move a knob once per host block; the knob now glides there over the block instead of jumping, which is the change. Static-knob cases must stay bit-exact."
     }
   ]
 }
